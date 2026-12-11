@@ -15,56 +15,149 @@
 
   /* ---------- Karten ----------
      way = Eckpunkte des Wegs (Spalte, Zeile). Der erste Punkt liegt außerhalb des Felds,
-     der letzte ist das Feld mit der Basis. Die Strecken verlaufen immer gerade. */
+     der letzte ist das Feld mit der Basis. Die Strecken verlaufen immer gerade.
+     Jede Karte hat außerdem eine Landschaft mit Hindernissen, evtl. einem See und Hügeln.
+     Alles Zufällige hängt nur vom Seed ab: gleicher Code = gleiche Karte. */
 
   var MAPS = {
     schlange: {
-      name: 'Schlange',
+      name: 'Schlange', biome: 'wiese', seed: 1101,
       way: [[-1, 1], [12, 1], [12, 5], [1, 5], [1, 9], [12, 9], [12, 12], [13, 12]],
       text: 'Drei breite Bahnen im Zickzack mit viel Platz dazwischen.'
     },
     spirale: {
-      name: 'Spirale',
+      name: 'Spirale', biome: 'schnee', seed: 2202,
       way: [[-1, 0], [13, 0], [13, 13], [0, 13], [0, 2], [11, 2], [11, 11], [2, 11], [2, 4], [9, 4], [9, 9]],
       text: 'Ein langer Weg nach innen mit vielen Plätzen zwischen den Bahnen.'
     },
     kreuz: {
-      name: 'Kreuzweg',
+      name: 'Kreuzweg', biome: 'wueste', seed: 3303,
       way: [[-1, 1], [12, 1], [12, 7], [1, 7], [1, 12], [7, 12], [7, 0]],
       text: 'Der Weg kreuzt sich zweimal. Türme an den Kreuzungen treffen alles doppelt.'
     },
     zufall: {
-      name: 'Zufall',
-      way: null, // wird bei jeder neuen Karte erzeugt
-      text: 'Jedes Mal ein neuer Weg. Mit 🎲 würfelst du eine andere Karte.'
+      name: 'Zufall', seed: null, // wird gewürfelt oder per Code geladen
+      text: 'Jede Karte ist anders: Weg, Landschaft, Hindernisse und Hügel. Mit 🎲 würfelst du eine neue, mit einem Code lädst du eine bestimmte.'
     }
   };
   var MAP_KEYS = ['schlange', 'spirale', 'kreuz', 'zufall'];
   var pathCache = {};
 
-  /* Zufallskarte: selbstvermeidender Weg auf einem groben Gitter (jedes zweite Feld).
-     Dadurch liegt zwischen zwei Bahnen immer mindestens ein freies Feld für Türme,
-     und der Weg berührt oder kreuzt sich nie. */
-  function randomWay() {
-    var M = Math.floor((N - 1) / 2) + 1;          // Knoten pro Richtung (14 -> 7: Felder 0,2,...,12)
-    var DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-    for (var attempt = 0; attempt < 200; attempt++) {
-      var want = 17 + Math.floor(Math.random() * 10);   // Schritte (je 2 Felder)
-      var start = [0, Math.floor(Math.random() * M)];
-      var seen = {}, path = [start], budget = 4000;
+  var BIOMES = {
+    wiese: {
+      ground: '#4b7a3f', ground2: '#578a49', ground3: '#41703a', edge: '#5e4a2e', path: '#b0905f', dash: 'rgba(255,244,220,0.4)',
+      hill: '#86a85c', hillEdge: '#5f8240', water: '#3d7fb0', water2: '#62a3d1',
+      obst: ['tree', 'tree', 'bush', 'rock'], deco: 'grass',
+      adj: ['Grüne', 'Sonnige', 'Stille', 'Wilde', 'Weite'], noun: ['Wiese', 'Lichtung', 'Weide', 'Aue', 'Talwiese']
+    },
+    wueste: {
+      ground: '#d2b07a', ground2: '#dcbd8a', ground3: '#c6a26c', edge: '#8c6a3d', path: '#ead6a8', dash: 'rgba(120,85,40,0.35)',
+      hill: '#c49058', hillEdge: '#9c6c3a', water: '#2f9fb3', water2: '#5cc3d1',
+      obst: ['cactus', 'cactus', 'rock', 'rock'], deco: 'pebble',
+      adj: ['Heiße', 'Staubige', 'Goldene', 'Trockene', 'Flirrende'], noun: ['Wüste', 'Düne', 'Oase', 'Schlucht', 'Senke']
+    },
+    schnee: {
+      ground: '#e3ebf2', ground2: '#f1f5f9', ground3: '#d5e0ea', edge: '#8296a8', path: '#b9c8d6', dash: 'rgba(60,80,100,0.3)',
+      hill: '#c8d6e3', hillEdge: '#8fa6bb', water: '#8cc3e6', water2: '#c4e3f5',
+      obst: ['pine', 'pine', 'ice', 'rock'], deco: 'flake',
+      adj: ['Frostige', 'Eisige', 'Weiße', 'Kalte', 'Verschneite'], noun: ['Tundra', 'Gletscherzunge', 'Schlucht', 'Ebene', 'Bucht']
+    },
+    lava: {
+      ground: '#2e1c18', ground2: '#3a241e', ground3: '#261612', edge: '#120807', path: '#5b3b2c', dash: 'rgba(255,140,60,0.35)',
+      hill: '#5a3a30', hillEdge: '#3a221c', water: '#ff6a1a', water2: '#ffc14d',
+      obst: ['lavarock', 'lavarock', 'crystal', 'rock'], deco: 'ember',
+      adj: ['Glühende', 'Brennende', 'Dunkle', 'Feurige', 'Rauchende'], noun: ['Kluft', 'Esse', 'Caldera', 'Ebene', 'Schmiede']
+    },
+    nacht: {
+      ground: '#18222f', ground2: '#1d2938', ground3: '#141d28', edge: '#2c3a52', path: '#2a3a55', dash: 'rgba(160,180,220,0.3)',
+      hill: '#2c3b52', hillEdge: '#3d5272', water: '#24477a', water2: '#3e6aa8',
+      obst: ['ruin', 'mushroom', 'rock', 'tree'], deco: 'firefly',
+      adj: ['Stille', 'Dunkle', 'Neblige', 'Verlassene', 'Mondhelle'], noun: ['Nacht', 'Ruine', 'Heide', 'Senke', 'Lichtung']
+    }
+  };
+  var BIOME_KEYS = ['wiese', 'wueste', 'schnee', 'lava', 'nacht'];
+
+  /* Seed und Code: 5 Zeichen aus 32 gut lesbaren Zeichen (ohne 0, 1, I, O) */
+  var CODE_ABC = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  var SEED_MAX = Math.pow(32, 5);
+  function codeFromSeed(s) {
+    var c = '';
+    for (var i = 0; i < 5; i++) { c = CODE_ABC.charAt(s % 32) + c; s = Math.floor(s / 32); }
+    return c;
+  }
+  function seedFromCode(code) {
+    code = String(code || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0');
+    if (code.length !== 5) return null;
+    var s = 0;
+    for (var i = 0; i < 5; i++) {
+      var k = CODE_ABC.indexOf(code.charAt(i));
+      if (k < 0) return null;
+      s = s * 32 + k;
+    }
+    return s;
+  }
+  // kleiner, schneller Zufallsgenerator mit Startwert (mulberry32)
+  function rngFrom(seed) {
+    var a = (seed * 2654435761) >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function pick(rng, list) { return list[Math.floor(rng() * list.length)]; }
+
+  // Lage der Bahnen auf einer Achse: Abstand 2 (ein freies Feld) oder 3 (zwei freie Felder)
+  function axis(rng) {
+    for (;;) {
+      var xs = [rng() < 0.5 ? 0 : 1];
+      for (;;) {
+        var nx = xs[xs.length - 1] + (rng() < 0.35 ? 3 : 2);
+        if (nx > N - 1) break;
+        xs.push(nx);
+      }
+      if (xs.length >= 5) return xs;
+    }
+  }
+
+  var DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // rechts, unten, links, oben
+  var STYLES = {
+    frei: { minCorners: 5 },
+    gerade: { minCorners: 4 },
+    kurvig: { minCorners: 10 },
+    schnecke: { minCorners: 5 }
+  };
+  var STYLE_KEYS = ['frei', 'gerade', 'kurvig', 'schnecke'];
+
+  /* Weg: selbstvermeidender Pfad auf dem groben Gitter aus xs × ys.
+     Zwischen zwei Bahnen liegt dadurch immer mindestens ein freies Feld, der Weg kreuzt sich nie. */
+  function randomWay(rng, style) {
+    for (var attempt = 0; attempt < 300; attempt++) {
+      var xs = axis(rng), ys = axis(rng), MX = xs.length, MY = ys.length;
+      var side = Math.floor(rng() * 4);   // 0 links, 1 rechts, 2 oben, 3 unten
+      var start, inward;
+      if (side === 0) { start = [0, Math.floor(rng() * MY)]; inward = 0; }
+      else if (side === 1) { start = [MX - 1, Math.floor(rng() * MY)]; inward = 2; }
+      else if (side === 2) { start = [Math.floor(rng() * MX), 0]; inward = 1; }
+      else { start = [Math.floor(rng() * MX), MY - 1]; inward = 3; }
+      var want = 13 + Math.floor(rng() * 11);
+      var seen = {}, path = [start], budget = 5000, turnSide = rng() < 0.5 ? 1 : 3;
       seen[start[0] + ',' + start[1]] = true;
       var ok = (function dfs(prevDir) {
         if (path.length - 1 >= want) return true;
         if (--budget <= 0) return false;
         var cur = path[path.length - 1];
-        // zufällige Reihenfolge, geradeaus etwas bevorzugt (längere Geraden)
-        var order = [0, 1, 2, 3].sort(function () { return Math.random() - 0.5; });
-        if (prevDir >= 0 && Math.random() < 0.45) { order.splice(order.indexOf(prevDir), 1); order.unshift(prevDir); }
-        for (var k = 0; k < 4; k++) {
+        var order;
+        if (prevDir < 0) order = [inward];
+        else if (style === 'gerade') order = rng() < 0.8 ? [prevDir, (prevDir + 1) % 4, (prevDir + 3) % 4] : [(prevDir + 1) % 4, prevDir, (prevDir + 3) % 4];
+        else if (style === 'kurvig') order = rng() < 0.85 ? [(prevDir + 1) % 4, (prevDir + 3) % 4, prevDir] : [prevDir, (prevDir + 1) % 4, (prevDir + 3) % 4];
+        else if (style === 'schnecke') order = [prevDir, (prevDir + turnSide) % 4, (prevDir + 4 - turnSide) % 4];
+        else order = rng() < 0.45 ? [prevDir, (prevDir + 1) % 4, (prevDir + 3) % 4] : [(prevDir + 1) % 4, (prevDir + 3) % 4, prevDir];
+        if (style !== 'schnecke' && prevDir >= 0 && order.length === 3 && rng() < 0.5) { var tmp = order[1]; order[1] = order[2]; order[2] = tmp; }
+        for (var k = 0; k < order.length; k++) {
           var dI = order[k], nx = cur[0] + DIRS[dI][0], ny = cur[1] + DIRS[dI][1];
-          if (nx < 0 || ny < 0 || nx >= M || ny >= M || seen[nx + ',' + ny]) continue;
-          // die erste Strecke führt nach rechts ins Feld
-          if (path.length === 1 && dI !== 0) continue;
+          if (nx < 0 || ny < 0 || nx >= MX || ny >= MY || seen[nx + ',' + ny]) continue;
           seen[nx + ',' + ny] = true;
           path.push([nx, ny]);
           if (dfs(dI)) return true;
@@ -74,27 +167,128 @@
         return false;
       })(-1);
       if (!ok) continue;
-      // Knoten -> Feldkoordinaten, nur die Ecken behalten
-      var cells = path.map(function (p) { return [p[0] * 2, p[1] * 2]; });
-      var way = [[-1, cells[0][1]]];
+      var cells = path.map(function (p) { return [xs[p[0]], ys[p[1]]]; });
+      var c0 = cells[0];
+      var entry = side === 0 ? [-1, c0[1]] : side === 1 ? [N, c0[1]] : side === 2 ? [c0[0], -1] : [c0[0], N];
+      var way = [entry];
       for (var i = 0; i < cells.length; i++) {
         var prev = way[way.length - 1], next = cells[i + 1];
         if (next && ((prev[0] === cells[i][0] && cells[i][0] === next[0]) || (prev[1] === cells[i][1] && cells[i][1] === next[1]))) continue;
         way.push(cells[i]);
       }
+      var corners = way.length - 2, len = 0;
+      for (var j = 1; j < way.length; j++) len += Math.abs(way[j][0] - way[j - 1][0]) + Math.abs(way[j][1] - way[j - 1][1]);
+      if (corners < STYLES[style].minCorners || len < 38 || len > 80) continue;
       return way;
     }
     return MAPS.schlange.way; // Notfall, praktisch nie
   }
-  function rerollRandom() {
-    MAPS.zufall.way = randomWay();
-    delete pathCache.zufall;
+
+  /* Gelände: See, Hindernisse, Hügel und Deko, nur abhängig vom Seed */
+  function makeTerrain(rng, path, biomeKey) {
+    var B = BIOMES[biomeKey];
+    var blocked = {}, i, c, r, tries;
+    function key(cc, rr) { return cc + ',' + rr; }
+    function free(cc, rr) {
+      return cc >= 0 && rr >= 0 && cc < N && rr < N && !path.cells[rr * N + cc] && !blocked[key(cc, rr)] &&
+        !(cc === path.base.c && rr === path.base.r);
+    }
+    var water = [], obstacles = [], hills = [], deco = [];
+
+    // ein See (bzw. Lavapool) mit 3–7 Feldern, nicht immer
+    if (rng() < 0.65) {
+      for (tries = 0; tries < 40 && !water.length; tries++) {
+        c = Math.floor(rng() * N); r = Math.floor(rng() * N);
+        if (!free(c, r)) continue;
+        var size = 3 + Math.floor(rng() * 5), lake = [[c, r]];
+        blocked[key(c, r)] = true;
+        for (var g = 0; g < 30 && lake.length < size; g++) {
+          var from = lake[Math.floor(rng() * lake.length)], d = DIRS[Math.floor(rng() * 4)];
+          var nc = from[0] + d[0], nr = from[1] + d[1];
+          if (!free(nc, nr)) continue;
+          blocked[key(nc, nr)] = true;
+          lake.push([nc, nr]);
+        }
+        water = lake;
+      }
+    }
+
+    // Hügel: freie Felder in sinnvoller Entfernung zum Weg, nicht zu dicht beieinander
+    var wantHills = 3 + Math.floor(rng() * 3);
+    for (var pass = 0; pass < 2 && hills.length < wantHills; pass++) {
+      for (tries = 0; tries < 400 && hills.length < wantHills; tries++) {
+        c = Math.floor(rng() * N); r = Math.floor(rng() * N);
+        if (!free(c, r)) continue;
+        var dp = distToPath(path, c + 0.5, r + 0.5);
+        if (dp < 1 || dp > (pass ? 4.5 : 3.2)) continue;
+        var near = false;
+        for (i = 0; i < hills.length; i++) {
+          var hx = hills[i].x - (c + 0.5), hy = hills[i].y - (r + 0.5);
+          if (hx * hx + hy * hy < (pass ? 2.2 : 3.2) * (pass ? 2.2 : 3.2)) near = true;
+        }
+        if (near) continue;
+        blocked[key(c, r)] = true;
+        hills.push({ x: c + 0.5, y: r + 0.5, r: 0.58 });
+      }
+    }
+
+    // Hindernisse: Bäume, Felsen, Kakteen … (blockieren das Bauen)
+    var wantObst = 7 + Math.floor(rng() * 7);
+    for (tries = 0; tries < 300 && obstacles.length < wantObst; tries++) {
+      c = Math.floor(rng() * N); r = Math.floor(rng() * N);
+      if (!free(c, r)) continue;
+      // nicht direkt neben einen Hügel, sonst ist er kaum erreichbar zu sehen
+      blocked[key(c, r)] = true;
+      obstacles.push({
+        x: c + 0.5 + (rng() - 0.5) * 0.3, y: r + 0.5 + (rng() - 0.5) * 0.3,
+        r: 0.34 + rng() * 0.1, kind: pick(rng, B.obst), s: rng()
+      });
+    }
+
+    // Deko: blockiert nichts
+    var wantDeco = 30 + Math.floor(rng() * 20);
+    for (i = 0; i < wantDeco; i++) {
+      var x = rng() * N, y = rng() * N;
+      if (path.cells[Math.min(N - 1, Math.floor(y)) * N + Math.min(N - 1, Math.floor(x))]) continue;
+      deco.push({ x: x, y: y, s: rng(), t: rng() * 6.28 });
+    }
+    // Bodenflecken für eine lebendige Fläche
+    var blots = [];
+    for (i = 0; i < 26; i++) blots.push({ x: rng() * N, y: rng() * N, r: 0.6 + rng() * 1.6, dark: rng() < 0.5 });
+
+    return { water: water, obstacles: obstacles, hills: hills, deco: deco, blots: blots };
   }
 
+  function mapName(rng, biomeKey) {
+    var B = BIOMES[biomeKey];
+    return pick(rng, B.adj) + ' ' + pick(rng, B.noun);
+  }
+
+  // Zufallskarte: Seed festlegen (neu würfeln oder aus Code)
+  function setRandomSeed(seed) {
+    MAPS.zufall.seed = seed;
+    A.lsSet('arcade-td-seed', seed);
+    delete pathCache.zufall;
+  }
+  function rerollRandom() { setRandomSeed(Math.floor(Math.random() * SEED_MAX)); }
+
   function buildPath(key) {
-    if (key === 'zufall' && !MAPS.zufall.way) rerollRandom();
+    if (key === 'zufall' && MAPS.zufall.seed === null) {
+      var saved = A.lsGet('arcade-td-seed', null);
+      if (typeof saved === 'number' && saved >= 0 && saved < SEED_MAX) MAPS.zufall.seed = saved; else rerollRandom();
+    }
     if (pathCache[key]) return pathCache[key];
-    var way = MAPS[key].way;
+    var M = MAPS[key];
+    var rng = rngFrom(M.seed);
+    var biome, style, way, name;
+    if (key === 'zufall') {
+      biome = pick(rng, BIOME_KEYS);
+      style = pick(rng, STYLE_KEYS);
+      way = randomWay(rng, style);
+      name = mapName(rng, biome);
+    } else {
+      biome = M.biome; way = M.way; name = M.name; style = null;
+    }
     var pts = way.map(function (w) { return { x: w[0] + 0.5, y: w[1] + 0.5 }; });
     var cum = [0], ang = [], i;
     for (i = 1; i < pts.length; i++) {
@@ -115,7 +309,11 @@
       }
     }
     var last = way[way.length - 1];
-    var p = { pts: pts, cum: cum, ang: ang, total: cum[cum.length - 1], cells: cells, base: { c: last[0], r: last[1] } };
+    var p = {
+      pts: pts, cum: cum, ang: ang, total: cum[cum.length - 1], cells: cells, base: { c: last[0], r: last[1] },
+      biome: biome, style: style, name: name, code: key === 'zufall' ? codeFromSeed(M.seed) : null
+    };
+    p.terrain = makeTerrain(rng, p, biome);
     pathCache[key] = p;
     return p;
   }
@@ -178,7 +376,7 @@
       ]
     },
     sniper: {
-      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, aber langsam',
+      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, aber langsam. Nur auf Hügeln', hill: true,
       lv: [
         { dmg: 55, rate: 2.0, range: 4.2 },
         { dmg: 100, rate: 1.8, range: 4.7, cost: 120 },
@@ -266,14 +464,48 @@
     };
   }
 
-  // Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem anderen Turm
-  function canBuild(x, y) {
-    if (x < TOWER_R || y < TOWER_R || x > N - TOWER_R || y > N - TOWER_R) return false;
-    if (distToPath(S.path, x, y) < PATH_GAP) return false;
-    var b = S.path.base, bx = b.c + 0.5 - x, by = b.r + 0.5 - y;
-    if (bx * bx + by * by < 0.9 * 0.9) return false;
-    return !towerNear(x, y, TOWER_GAP);
+  /* Bauregeln. Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem
+     anderen Turm, nicht auf einem Hindernis oder im Wasser. Hügel sind reserviert: Hügel-Türme
+     (TOWERS[..].hill, z. B. der Sniper) nur dort und genau in der Mitte, alle anderen nie. */
+  function hillAt(x, y, reach) {
+    var hs = S.path.terrain.hills, best = null, bd = reach * reach;
+    for (var i = 0; i < hs.length; i++) {
+      var dx = hs[i].x - x, dy = hs[i].y - y, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = hs[i]; }
+    }
+    return best;
   }
+  // wo ein Turm dieses Typs landen würde: Hügel-Türme rasten auf dem nächsten Hügel ein
+  function snapFor(type, x, y) {
+    if (!TOWERS[type].hill) return { x: x, y: y };
+    var h = hillAt(x, y, 1.3);
+    return h ? { x: h.x, y: h.y, hill: h } : { x: x, y: y };
+  }
+  function buildProblem(type, x, y) {
+    if (x < TOWER_R || y < TOWER_R || x > N - TOWER_R || y > N - TOWER_R) return 'Hier nicht';
+    var T = S.path.terrain, i;
+    if (TOWERS[type].hill) {
+      var h = hillAt(x, y, 0.05);
+      if (!h) return 'Nur auf Hügeln';
+      if (towerNear(h.x, h.y, 0.1)) return 'Hügel besetzt';
+      return null;
+    }
+    if (distToPath(S.path, x, y) < PATH_GAP) return 'Nicht auf den Weg';
+    var b = S.path.base, bx = b.c + 0.5 - x, by = b.r + 0.5 - y;
+    if (bx * bx + by * by < 0.9 * 0.9) return 'Hier nicht';
+    for (i = 0; i < T.water.length; i++) {
+      var wx = T.water[i][0] + 0.5 - x, wy = T.water[i][1] + 0.5 - y;
+      if (Math.abs(wx) < 0.5 + TOWER_R * 0.75 && Math.abs(wy) < 0.5 + TOWER_R * 0.75) return 'Nicht ins Wasser';
+    }
+    for (i = 0; i < T.obstacles.length; i++) {
+      var o = T.obstacles[i], ox = o.x - x, oy = o.y - y, lim = o.r + TOWER_R * 0.85;
+      if (ox * ox + oy * oy < lim * lim) return 'Da ist ein Hindernis';
+    }
+    if (hillAt(x, y, T.hills.length ? T.hills[0].r + TOWER_R * 0.7 : 0)) return 'Hügel sind für Sniper';
+    if (towerNear(x, y, TOWER_GAP)) return 'Zu nah an einem Turm';
+    return null;
+  }
+  function canBuild(type, x, y) { return !buildProblem(type, x, y); }
   function towerNear(x, y, dist) {
     var best = null, bd = dist * dist;
     for (var i = 0; i < S.towers.length; i++) {
@@ -304,7 +536,7 @@
 
   function place(x, y, type) {
     var def = TOWERS[type];
-    if (!canBuild(x, y)) return false;
+    if (!canBuild(type, x, y)) return false;
     if (S.gold < def.cost) { popText(x, y - 0.2, 'Zu wenig Gold', '#ff5d73'); return false; }
     S.gold -= def.cost;
     x = Math.round(x * 100) / 100; y = Math.round(y * 100) / 100;
@@ -350,8 +582,11 @@
     return true;
   }
   function tryPlace(x, y) {
-    if (S.armed && canBuild(x, y)) { place(x, y, S.armed); return true; }
-    if (S.armed) popText(x, y - 0.3, 'Hier nicht', '#ff5d73');
+    if (!S.armed) return false;
+    var p = snapFor(S.armed, x, y);
+    var why = buildProblem(S.armed, p.x, p.y);
+    if (!why) { place(p.x, p.y, S.armed); return true; }
+    popText(x, y - 0.3, why, '#ff5d73');
     return false;
   }
 
@@ -727,29 +962,238 @@
     }
   }
 
-  function drawGround(g, now) {
-    var c, r;
-    g.fillStyle = C.line;
-    for (r = 0; r < N; r++) {
-      for (c = 0; c < N; c++) {
-        if (S.path.cells[r * N + c]) continue;
-        circ(g, c + 0.5, r + 0.5, 0.035); g.fill();
+  /* ---------- Gelände zeichnen ----------
+     Alles, was sich nicht bewegt, wird einmal pro Karte und Größe in ein Zwischenbild gemalt. */
+
+  var LIGHT = { wueste: true, schnee: true };
+  function isLight() { return !!LIGHT[S.path.biome]; }
+
+  function drawObstacle(g, o, biome) {
+    var x = o.x, y = o.y, r = o.r, s = o.s, i;
+    g.save();
+    g.translate(x, y);
+    // Schatten
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    g.beginPath(); g.ellipse(r * 0.15, r * 0.35, r * 0.95, r * 0.55, 0, 0, TAU); g.fill();
+    if (o.kind === 'tree') {
+      var greens = biome === 'nacht' ? ['#1f3b2e', '#28503b', '#33644a'] : ['#2f5d2a', '#3d7a35', '#4f9444'];
+      g.fillStyle = '#5b3b22'; g.fillRect(-0.05, 0.05, 0.1, r * 0.6);
+      g.fillStyle = greens[0]; circ(g, -r * 0.35, 0, r * 0.62); g.fill();
+      g.fillStyle = greens[1]; circ(g, r * 0.3, -r * 0.05, r * 0.66); g.fill();
+      g.fillStyle = greens[2]; circ(g, 0, -r * 0.4, r * 0.6); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.14)'; circ(g, -r * 0.15, -r * 0.6, r * 0.25); g.fill();
+    } else if (o.kind === 'bush') {
+      g.fillStyle = '#3a6e31'; circ(g, -r * 0.4, r * 0.1, r * 0.5); g.fill();
+      g.fillStyle = '#4c8a3f'; circ(g, r * 0.35, r * 0.05, r * 0.52); g.fill();
+      g.fillStyle = '#5ea24e'; circ(g, 0, -r * 0.3, r * 0.5); g.fill();
+      g.fillStyle = '#e86a8a'; circ(g, r * 0.2, -r * 0.35, 0.04); g.fill(); circ(g, -r * 0.3, 0, 0.035); g.fill();
+    } else if (o.kind === 'pine') {
+      g.fillStyle = '#5b3b22'; g.fillRect(-0.04, r * 0.45, 0.08, r * 0.4);
+      for (i = 0; i < 3; i++) {
+        var yy = r * (0.5 - i * 0.45), w = r * (0.95 - i * 0.22);
+        g.fillStyle = i % 2 ? '#2e6048' : '#25523c';
+        g.beginPath(); g.moveTo(-w, yy); g.lineTo(0, yy - r * 0.75); g.lineTo(w, yy); g.closePath(); g.fill();
+        g.fillStyle = '#f4f8fb';
+        g.beginPath(); g.moveTo(-w * 0.35, yy - r * 0.48); g.lineTo(0, yy - r * 0.75); g.lineTo(w * 0.35, yy - r * 0.48); g.closePath(); g.fill();
       }
-    }
-    // Weg: dunkler Rand, hellere Bahn, laufende Striche in Gehrichtung
-    var pts = S.path.pts;
-    function trace() {
+    } else if (o.kind === 'cactus') {
+      g.fillStyle = '#4f8f3a';
+      rrect(g, -r * 0.2, -r * 0.85, r * 0.4, r * 1.6, r * 0.2); g.fill();
+      rrect(g, -r * 0.7, -r * 0.35, r * 0.28, r * 0.7, r * 0.14); g.fill();
+      rrect(g, r * 0.42, -r * 0.6, r * 0.28, r * 0.6, r * 0.14); g.fill();
+      g.fillRect(-r * 0.6, r * 0.1, r * 0.5, r * 0.2);
+      g.fillRect(r * 0.1, -r * 0.2, r * 0.45, r * 0.2);
+      g.strokeStyle = 'rgba(0,0,0,0.2)'; g.lineWidth = 0.02;
+      g.beginPath(); g.moveTo(0, -r * 0.75); g.lineTo(0, r * 0.7); g.stroke();
+      if (s > 0.6) { g.fillStyle = '#ff7aa8'; circ(g, 0, -r * 0.85, 0.05); g.fill(); }
+    } else if (o.kind === 'ice') {
+      g.fillStyle = '#9fd3f2';
+      g.beginPath(); g.moveTo(-r * 0.8, r * 0.5); g.lineTo(-r * 0.4, -r * 0.7); g.lineTo(0, r * 0.1); g.lineTo(r * 0.35, -r * 0.9); g.lineTo(r * 0.85, r * 0.5); g.closePath(); g.fill();
+      g.fillStyle = '#dff2fd';
+      g.beginPath(); g.moveTo(-r * 0.4, -r * 0.7); g.lineTo(-r * 0.15, r * 0.4); g.lineTo(-r * 0.6, r * 0.5); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 0.025;
+      g.beginPath(); g.moveTo(r * 0.35, -r * 0.9); g.lineTo(r * 0.5, r * 0.4); g.stroke();
+    } else if (o.kind === 'crystal') {
+      var cols = ['#c45cff', '#ff9a3c'];
+      for (i = 0; i < 3; i++) {
+        var a = -0.5 + i * 0.5, len = r * (1 - Math.abs(i - 1) * 0.3);
+        g.save(); g.rotate(a);
+        g.fillStyle = cols[i % 2];
+        g.beginPath(); g.moveTo(-r * 0.15, r * 0.4); g.lineTo(0, -len); g.lineTo(r * 0.15, r * 0.4); g.closePath(); g.fill();
+        g.restore();
+      }
+    } else if (o.kind === 'ruin') {
+      g.fillStyle = '#4c566e'; g.fillRect(-r * 0.8, -r * 0.2, r * 0.6, r * 0.75);
+      g.fillStyle = '#5b6680'; g.fillRect(-r * 0.1, -r * 0.75, r * 0.45, r * 1.3);
+      g.fillStyle = '#3f485d'; g.fillRect(r * 0.45, r * 0.05, r * 0.4, r * 0.5);
+      g.fillStyle = 'rgba(90,160,110,0.6)'; g.fillRect(-r * 0.1, -r * 0.75, r * 0.45, r * 0.12);
+    } else if (o.kind === 'mushroom') {
+      g.fillStyle = '#d8d2e8'; g.fillRect(-r * 0.12, -r * 0.1, r * 0.24, r * 0.6);
+      g.fillStyle = '#9b6bff';
+      g.beginPath(); g.ellipse(0, -r * 0.15, r * 0.7, r * 0.45, 0, Math.PI, 0); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.7)'; circ(g, -r * 0.25, -r * 0.35, 0.04); g.fill(); circ(g, r * 0.2, -r * 0.4, 0.035); g.fill();
+    } else {
+      // Fels (auch Lavagestein)
+      var lava = o.kind === 'lavarock';
+      var base = lava ? '#1b1210' : (biome === 'wueste' ? '#a9825a' : biome === 'schnee' ? '#7f8c99' : '#7d8288');
+      var top = lava ? '#2c1d19' : (biome === 'wueste' ? '#c9a274' : biome === 'schnee' ? '#a6b3bf' : '#a3a8ae');
+      g.fillStyle = base;
       g.beginPath();
-      g.moveTo(pts[0].x, pts[0].y);
-      for (var i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+      for (i = 0; i < 7; i++) {
+        var aa = i / 7 * TAU + s, rr = r * (0.75 + 0.25 * Math.abs(Math.sin(i * 2.3 + s * 9)));
+        if (i === 0) g.moveTo(Math.cos(aa) * rr, Math.sin(aa) * rr * 0.85); else g.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr * 0.85);
+      }
+      g.closePath(); g.fill();
+      g.fillStyle = top;
+      g.beginPath(); g.ellipse(-r * 0.15, -r * 0.2, r * 0.5, r * 0.32, -0.3, 0, TAU); g.fill();
+      if (lava) {
+        g.strokeStyle = '#ff7a1a'; g.lineWidth = 0.03;
+        g.beginPath(); g.moveTo(-r * 0.5, 0); g.lineTo(-r * 0.1, r * 0.15); g.lineTo(r * 0.3, -r * 0.1); g.lineTo(r * 0.6, r * 0.1); g.stroke();
+      }
+      if (biome === 'schnee') { g.fillStyle = '#f4f8fb'; g.beginPath(); g.ellipse(-r * 0.1, -r * 0.45, r * 0.45, r * 0.16, -0.2, 0, TAU); g.fill(); }
     }
+    g.restore();
+  }
+
+  function drawHill(g, h, B) {
+    var grd = g.createRadialGradient(h.x - 0.12, h.y - 0.15, 0.05, h.x, h.y, h.r + 0.1);
+    grd.addColorStop(0, B.hill);
+    grd.addColorStop(1, B.hillEdge);
+    g.fillStyle = 'rgba(0,0,0,0.2)';
+    g.beginPath(); g.ellipse(h.x + 0.06, h.y + 0.1, h.r + 0.04, h.r * 0.85, 0, 0, TAU); g.fill();
+    g.fillStyle = grd;
+    g.beginPath(); g.ellipse(h.x, h.y, h.r + 0.04, h.r * 0.88, 0, 0, TAU); g.fill();
+    // Höhenlinien wie auf einer Karte
+    g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 0.022;
+    g.beginPath(); g.ellipse(h.x, h.y + 0.02, h.r * 0.68, h.r * 0.58, 0, 0, TAU); g.stroke();
+    g.beginPath(); g.ellipse(h.x, h.y + 0.01, h.r * 0.36, h.r * 0.3, 0, 0, TAU); g.stroke();
+  }
+
+  function drawDeco(g, d, kind) {
+    if (kind === 'grass') {
+      g.strokeStyle = 'rgba(30,70,25,0.55)'; g.lineWidth = 0.025;
+      g.beginPath();
+      g.moveTo(d.x - 0.06, d.y); g.lineTo(d.x - 0.09, d.y - 0.12);
+      g.moveTo(d.x, d.y); g.lineTo(d.x, d.y - 0.16);
+      g.moveTo(d.x + 0.06, d.y); g.lineTo(d.x + 0.1, d.y - 0.11);
+      g.stroke();
+      if (d.s > 0.85) { g.fillStyle = d.s > 0.93 ? '#ffe566' : '#ffffff'; circ(g, d.x, d.y - 0.17, 0.035); g.fill(); }
+    } else if (kind === 'pebble') {
+      g.fillStyle = 'rgba(120,85,45,0.45)';
+      g.beginPath(); g.ellipse(d.x, d.y, 0.05 + d.s * 0.05, 0.035 + d.s * 0.03, d.t, 0, TAU); g.fill();
+    } else if (kind === 'flake') {
+      g.strokeStyle = 'rgba(140,165,190,0.55)'; g.lineWidth = 0.018;
+      g.beginPath();
+      for (var i = 0; i < 3; i++) {
+        var a = d.t + i * Math.PI / 3, l = 0.05 + d.s * 0.05;
+        g.moveTo(d.x - Math.cos(a) * l, d.y - Math.sin(a) * l); g.lineTo(d.x + Math.cos(a) * l, d.y + Math.sin(a) * l);
+      }
+      g.stroke();
+    }
+    // ember und firefly sind bewegt und werden pro Bild gezeichnet
+  }
+
+  var groundCache = null, groundKey = '';
+  function groundImage() {
+    var key = S.path.name + '|' + (S.path.code || '') + '|' + cv.width;
+    if (groundCache && groundKey === key) return groundCache;
+    var c = groundCache || document.createElement('canvas');
+    c.width = cv.width; c.height = cv.height;
+    var g = c.getContext('2d'), k = cv.width / N, B = BIOMES[S.path.biome], T = S.path.terrain, i;
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.fillStyle = B.ground; g.fillRect(0, 0, N, N);
+    for (i = 0; i < T.blots.length; i++) {
+      var b = T.blots[i];
+      g.fillStyle = b.dark ? B.ground3 : B.ground2;
+      g.globalAlpha = 0.55;
+      circ(g, b.x, b.y, b.r); g.fill();
+    }
+    g.globalAlpha = 1;
+    // Wasser / Lava
+    // Wasser als zusammenhängende Fläche: Kreise je Feld plus Brücken zu Nachbarfeldern
+    var wset = {};
+    for (i = 0; i < T.water.length; i++) wset[T.water[i][0] + ',' + T.water[i][1]] = true;
+    // one single path, filled once: overlapping parts do not get darker
+    function lakeShape(pad) {
+      g.beginPath();
+      for (var w = 0; w < T.water.length; w++) {
+        var cx = T.water[w][0] + 0.5, cy = T.water[w][1] + 0.5, rr = 0.5 + pad;
+        g.moveTo(cx + rr, cy); g.arc(cx, cy, rr, 0, TAU);
+        if (wset[(T.water[w][0] + 1) + ',' + T.water[w][1]]) g.rect(cx, cy - rr, 1, 2 * rr);
+        if (wset[T.water[w][0] + ',' + (T.water[w][1] + 1)]) g.rect(cx - rr, cy, 2 * rr, 1);
+      }
+      g.fill('nonzero');
+    }
+    g.fillStyle = B.edge; g.globalAlpha = 0.35; lakeShape(0.2);
+    g.globalAlpha = 1; g.fillStyle = B.water; lakeShape(0.12);
+    g.fillStyle = B.water2; g.globalAlpha = 0.45; lakeShape(-0.18);
+    g.globalAlpha = 1;
+    // Weg: Rand und Bahn
+    var pts = S.path.pts;
+    function trace() { g.beginPath(); g.moveTo(pts[0].x, pts[0].y); for (var j = 1; j < pts.length; j++) g.lineTo(pts[j].x, pts[j].y); }
     g.lineJoin = 'round'; g.lineCap = 'butt';
-    g.strokeStyle = '#2f3f63'; g.lineWidth = 0.9; trace(); g.stroke();
-    g.strokeStyle = '#223050'; g.lineWidth = 0.78; trace(); g.stroke();
+    g.strokeStyle = B.edge; g.lineWidth = 0.94; trace(); g.stroke();
+    g.strokeStyle = B.path; g.lineWidth = 0.8; trace(); g.stroke();
+    g.strokeStyle = 'rgba(0,0,0,0.06)'; g.lineWidth = 0.5; trace(); g.stroke();
+    for (i = 0; i < T.hills.length; i++) drawHill(g, T.hills[i], B);
+    for (i = 0; i < T.deco.length; i++) drawDeco(g, T.deco[i], B.deco);
+    var obs = T.obstacles.slice().sort(function (a, b2) { return a.y - b2.y; });
+    for (i = 0; i < obs.length; i++) drawObstacle(g, obs[i], S.path.biome);
+    groundCache = c; groundKey = key;
+    return c;
+  }
+
+  function drawGround(g, now) {
+    g.drawImage(groundImage(), 0, 0, N, N);
+    var B = BIOMES[S.path.biome], T = S.path.terrain, i;
+    // laufende Striche in Gehrichtung
+    var pts = S.path.pts;
+    g.beginPath(); g.moveTo(pts[0].x, pts[0].y); for (i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
     g.setLineDash([0.12, 0.38]);
     g.lineDashOffset = -(now / 1000) * 0.6;
-    g.strokeStyle = 'rgba(140,153,179,0.35)'; g.lineWidth = 0.045; trace(); g.stroke();
+    g.strokeStyle = B.dash; g.lineWidth = 0.045; g.lineJoin = 'round'; g.stroke();
     g.setLineDash([]);
+    // Wasser glitzert, Lava glüht
+    if (T.water.length) {
+      var pulse = 0.5 + 0.5 * Math.sin(now / 700);
+      g.globalAlpha = S.path.biome === 'lava' ? 0.25 + 0.3 * pulse : 0.18 + 0.15 * pulse;
+      g.fillStyle = S.path.biome === 'lava' ? '#ffe08a' : '#ffffff';
+      for (i = 0; i < T.water.length; i++) {
+        var wc = T.water[i];
+        g.fillRect(wc[0] + 0.2 + 0.2 * Math.sin(now / 900 + i), wc[1] + 0.45, 0.3, 0.04);
+      }
+      g.globalAlpha = 1;
+    }
+    // bewegte Deko: Glut steigt auf, Glühwürmchen blinken
+    if (B.deco === 'ember' || B.deco === 'firefly') {
+      for (i = 0; i < T.deco.length; i += 2) {
+        var d = T.deco[i];
+        if (B.deco === 'ember') {
+          var ph = ((now / 2600) + d.s) % 1;
+          g.globalAlpha = (1 - ph) * 0.8;
+          g.fillStyle = ph < 0.5 ? '#ffb84d' : '#ff6a1a';
+          circ(g, d.x + Math.sin(now / 500 + d.t) * 0.08, d.y - ph * 0.7, 0.035); g.fill();
+        } else {
+          var bl = 0.5 + 0.5 * Math.sin(now / 400 + d.t * 3);
+          g.globalAlpha = bl * bl * 0.9;
+          g.fillStyle = '#e8ff8a';
+          circ(g, d.x + Math.sin(now / 1300 + d.t) * 0.2, d.y + Math.cos(now / 1700 + d.t) * 0.15, 0.04); g.fill();
+        }
+      }
+      g.globalAlpha = 1;
+    }
+    // Hügel hervorheben, wenn ein Hügel-Turm gewählt ist
+    if (S.armed && TOWERS[S.armed].hill && state === 'playing') {
+      var hp = 0.5 + 0.5 * Math.sin(now / 250);
+      g.lineWidth = 0.05;
+      for (i = 0; i < T.hills.length; i++) {
+        var h = T.hills[i], taken = towerNear(h.x, h.y, 0.1);
+        g.strokeStyle = taken ? 'rgba(255,93,115,0.6)' : (isLight() ? 'rgba(20,30,50,' : 'rgba(255,255,255,') + (0.45 + 0.45 * hp) + ')';
+        g.setLineDash(taken ? [] : [0.15, 0.1]);
+        circ(g, h.x, h.y, h.r + 0.12 + 0.04 * hp); g.stroke();
+      }
+      g.setLineDash([]);
+    }
   }
 
   function drawBase(g, now) {
@@ -783,20 +1227,24 @@
     drawGround(g, now);
     drawBase(g, now);
 
-    // Reichweite: gewählter Turm bzw. Vorschau unter der Maus
+    // Reichweite: gewählter Turm bzw. Vorschau unter der Maus (auf hellem Boden dunkel, sonst hell)
+    var light = isLight();
+    var rangeFill = light ? 'rgba(20,30,50,0.1)' : 'rgba(255,255,255,0.09)';
+    var rangeLine = light ? 'rgba(20,30,50,0.5)' : 'rgba(255,255,255,0.45)';
     var show = S.selected;
     if (show) {
-      g.fillStyle = 'rgba(255,255,255,0.07)';
-      g.strokeStyle = 'rgba(255,255,255,0.35)';
+      g.fillStyle = rangeFill;
+      g.strokeStyle = rangeLine;
       g.lineWidth = 0.03;
       circ(g, show.x, show.y, TOWERS[show.type].lv[show.lv].range); g.fill(); g.stroke();
     }
     if (S.armed && hover && state === 'playing') {
-      var hx = hover.x, hy = hover.y;
-      var ok = canBuild(hx, hy), def = TOWERS[S.armed];
+      var sp = snapFor(S.armed, hover.x, hover.y);
+      var hx = sp.x, hy = sp.y;
+      var ok = canBuild(S.armed, hx, hy), def = TOWERS[S.armed];
       if (hx >= 0 && hy >= 0 && hx <= N && hy <= N) {
-        g.fillStyle = ok ? 'rgba(255,255,255,0.07)' : 'rgba(255,93,115,0.1)';
-        g.strokeStyle = ok ? 'rgba(255,255,255,0.3)' : 'rgba(255,93,115,0.5)';
+        g.fillStyle = ok ? rangeFill : 'rgba(255,93,115,0.15)';
+        g.strokeStyle = ok ? rangeLine : 'rgba(255,93,115,0.7)';
         g.lineWidth = 0.03;
         circ(g, hx, hy, ok ? def.lv[0].range : TOWER_R + 0.05); g.fill(); g.stroke();
         g.globalAlpha = ok ? 0.65 : 0.35;
@@ -810,7 +1258,7 @@
       drawTowerShape(g, t.type, t.lv, t.x, t.y, t.ang, now, t.recoil);
     }
     if (S.selected) {
-      g.strokeStyle = '#ffffff'; g.lineWidth = 0.05;
+      g.strokeStyle = light ? '#1b2740' : '#ffffff'; g.lineWidth = 0.05;
       g.setLineDash([0.12, 0.1]);
       circ(g, S.selected.x, S.selected.y, 0.47); g.stroke();
       g.setLineDash([]);
@@ -907,7 +1355,30 @@
     '.td-next{margin:0;min-height:1.3em;color:var(--muted);font-size:.8125rem;text-align:center}' +
     '#tdStats{grid-template-columns:.8fr .8fr 1.1fr 1.3fr}' +
     '#tdStats .stat{padding:8px 10px}' +
-    '#tdStats .value{font-size:1.25rem}'
+    '#tdStats .value{font-size:1.25rem}' +
+    /* Kartenname mit Code unter dem Spielfeld */
+    '.td-mapname{margin:-4px 0 0;color:var(--muted);font-size:.8125rem;text-align:center}' +
+    '.td-mapname b{color:var(--fg);font-family:var(--font-display)}' +
+    '.td-mapname code{font:700 .8125rem var(--font-mono);color:var(--food);letter-spacing:.08em;user-select:all;-webkit-user-select:all}' +
+    /* Code-Eingabe im Startfenster */
+    '.td-code{display:flex;gap:6px;width:100%;max-width:280px}' +
+    '#tdReroll{min-width:44px;padding:0 8px;font-size:1.15rem}' +
+    '.td-code input{flex:1;min-width:0;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);font:700 1rem var(--font-mono);letter-spacing:.12em;text-transform:uppercase;text-align:center}' +
+    '.td-code input:focus{outline:2px solid var(--snake);outline-offset:1px}' +
+    '.td-code input.bad{outline:2px solid var(--tongue)}' +
+    '.td-code .hs-btn{min-height:40px}' +
+    '#tdWrap{border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.35)}' +
+    '#tdOv{gap:8px;padding:14px;overflow:auto;justify-content:safe center}' +
+    '#tdOv .ov-text{max-width:36ch}' +
+    /* breiter Bildschirm: großes Spielfeld links, Bedienung rechts */
+    '.app.wide-td{max-width:1180px}' +
+    '@media (min-width:900px){' +
+      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board stats" "board dock" "board act" "board next" "name .";column-gap:24px;align-items:start}' +
+      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdStats{grid-area:stats}#tdDock{grid-area:dock}#game-td .td-act{grid-area:act}#tdNext{grid-area:next;text-align:left}' +
+      '#tdWrap{grid-area:board;width:100%;max-width:calc(100vh - 160px);justify-self:center}' +
+      '#tdMapName{grid-area:name}' +
+      '#tdStats{grid-template-columns:1fr 1fr}' +
+    '}'
   );
 
   var HTML =
@@ -923,9 +1394,13 @@
       '<canvas class="cv" id="tdCv" role="img" aria-label="Spielfeld mit 14 mal 14 Feldern"></canvas>' +
       '<div class="overlay" id="tdOv"><p class="ov-title" id="tdOvTitle">Bereit?</p><p class="ov-text" id="tdOvText"></p>' +
       '<button class="btn" id="tdOvBtn" type="button">Spiel starten</button>' +
-      '<button class="hs-btn" id="tdReroll" type="button" hidden>🎲 Neue Zufallskarte</button>' +
+      '<div class="td-code" id="tdCode" hidden>' +
+      '<button class="hs-btn" id="tdReroll" type="button" aria-label="Neue Zufallskarte" title="Neue Zufallskarte">🎲</button>' +
+      '<input id="tdCodeIn" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Karten-Code">' +
+      '<button class="hs-btn" id="tdCodeGo" type="button">Laden</button></div>' +
       '<button class="hs-btn" id="tdScores" type="button">Highscores</button></div>' +
     '</div>' +
+    '<p class="td-mapname" id="tdMapName"></p>' +
     '<div class="td-dock" id="tdDock">' +
       '<div class="td-build" id="tdBuild"></div><p class="td-hint" id="tdHint"></p>' +
       '<div class="td-sel" id="tdSel" hidden>' +
@@ -1008,9 +1483,38 @@
     D.ovTitle.textContent = title;
     D.ovText.textContent = text;
     D.ovBtn.textContent = btn;
-    // dice only for the random map, and not while a round is paused
-    D.reroll.hidden = !(mapKey === 'zufall' && state !== 'paused');
+    // dice and code entry only for the random map, and not while a round is paused
+    var rnd = mapKey === 'zufall' && state !== 'paused';
+    D.reroll.hidden = !rnd;
+    D.code.hidden = !rnd;
     D.ov.hidden = false;
+  }
+
+  function renderMapName() {
+    var p = S.path;
+    D.mapName.textContent = '';
+    var b = document.createElement('b');
+    b.textContent = p.name;
+    D.mapName.appendChild(b);
+    if (p.code) {
+      D.mapName.appendChild(document.createTextNode(' · Code '));
+      var c = document.createElement('code');
+      c.textContent = p.code;
+      D.mapName.appendChild(c);
+    }
+  }
+
+  function loadCode() {
+    var seed = seedFromCode(D.codeIn.value);
+    if (seed === null) {
+      D.codeIn.classList.add('bad');
+      D.codeIn.focus();
+      return;
+    }
+    D.codeIn.classList.remove('bad');
+    D.codeIn.value = '';
+    setRandomSeed(seed);
+    toReady(false);
   }
 
   function setLocked(lock) {
@@ -1025,7 +1529,11 @@
     state = 'ready';
     if (reroll && mapKey === 'zufall') rerollRandom();
     newGame();
-    showOv('Bereit?', MAPS[mapKey].text + ' Verteidige die Basis gegen immer stärkere Wellen. Rekord auf dieser Karte: ' + (bestScore() || '–') + '.', 'Spiel starten');
+    renderMapName();
+    var intro = mapKey === 'zufall'
+      ? '„' + S.path.name + '“. Neue Karte mit 🎲 oder per Code laden.'
+      : MAPS[mapKey].text;
+    showOv('Bereit?', intro + ' Sniper nur auf Hügeln. Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
     setLocked(false);
     cache = {};
@@ -1149,7 +1657,7 @@
       if (!e.target.checked) return;
       mapKey = e.target.value;
       A.lsSet('arcade-td-map', mapKey);
-      if (state === 'ready' || state === 'over') toReady(true);
+      if (state === 'ready' || state === 'over') toReady(false);
     });
 
     // Turm-Knöpfe
@@ -1199,6 +1707,13 @@
     });
     D.reroll = q('tdReroll');
     D.reroll.addEventListener('click', function () { toReady(true); });
+    D.code = q('tdCode'); D.codeIn = q('tdCodeIn'); D.mapName = q('tdMapName');
+    q('tdCodeGo').addEventListener('click', loadCode);
+    D.codeIn.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); loadCode(); }
+      e.stopPropagation(); // tippen soll kein Spiel starten
+    });
+    D.codeIn.addEventListener('input', function () { D.codeIn.classList.remove('bad'); });
     D.scores = q('tdScores');
     D.scores.addEventListener('click', function () {
       pauseForPanel();
@@ -1285,6 +1800,8 @@
   }
 
   function enter() {
+    var app = document.querySelector('main.app');
+    if (app) app.classList.add('wide-td');
     resize();
     if (!active) {
       active = true;
@@ -1293,6 +1810,8 @@
     }
   }
   function leave() {
+    var app = document.querySelector('main.app');
+    if (app) app.classList.remove('wide-td');
     pauseForPanel();
     active = false;
     cancelAnimationFrame(raf);
