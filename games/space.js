@@ -5,6 +5,8 @@
 
   var A = window.Arcade;
   if (!A) return;
+  // Soundeffekte über die gemeinsame Sound-Engine (Lautstärke wie in Snake)
+  function snd(name, arg) { if (A.sfx) A.sfx(name, arg); }
 
   var W = 360, H = 480;
   var TAU = Math.PI * 2;
@@ -176,6 +178,7 @@
     S.stageOn = true;
     S.banner = 2.2;
     S.bannerTxt = st.boss ? 'BOSS' : 'Welle ' + n;
+    snd('spStage', st.boss);
   }
 
   function endStage() {
@@ -186,6 +189,7 @@
     S.banner = 2.2;
     S.bannerTxt = 'Welle ' + S.stage + ' geschafft';
     text(W / 2, H * 0.55, '+' + bonus, '#ffb84d');
+    snd('tdWaveDone');
     if (S.bossStage && S.hp < MAX_HP) { S.hp++; text(S.x, S.y - 28, '+1 Leben', '#ff5d73'); }
   }
 
@@ -349,9 +353,11 @@
       S.shake = 1;
       dropPickup(e.x - 20, e.y); dropPickup(e.x + 20, e.y);
       text(e.x, e.y + 30, '+' + ET.boss.pts * e.tier, '#ffb84d');
+      snd('tdBossDie');
       return;
     }
     boom(e.x, e.y, e.r > 15 ? 26 : 12, col, e.r > 15 ? 150 : 110);
+    snd(e.r > 15 ? 'spBig' : 'spKill');
     ringFx(e.x, e.y, e.r * 2.2, col, 180);
     if (e.type === 'rock') {
       for (var i = 0; i < 3; i++) {
@@ -365,7 +371,7 @@
   function hurtEnemy(e, dmg) {
     e.hp -= dmg;
     e.flash = 0.07;
-    if (e.hp <= 0) killEnemy(e);
+    if (e.hp <= 0) killEnemy(e); else snd('spHit');
   }
 
   function damagePlayer() {
@@ -374,6 +380,7 @@
       S.shield = 0;
       S.inv = 1.0;
       ringFx(S.x, S.y, 60, '#8ceeff', 240);
+      snd('spShield');
       return;
     }
     S.hp--;
@@ -382,6 +389,7 @@
     S.shake = 0.7;
     S.flash = 0.25;
     boom(S.x, S.y, 18, '#ff5d73', 130);
+    snd('spHurt');
     // Kugeln in der Nähe wegräumen, damit ein Treffer nicht gleich den nächsten nach sich zieht
     S.eb = S.eb.filter(function (b) { var dx = b.x - S.x, dy = b.y - S.y; return dx * dx + dy * dy > 80 * 80; });
     if (S.hp <= 0) {
@@ -389,6 +397,7 @@
       S.deadT = 1.1;
       boom(S.x, S.y, 50, '#3ddbc0', 200);
       ringFx(S.x, S.y, 120, '#ffb84d', 260);
+      snd('death');
     }
   }
 
@@ -410,11 +419,13 @@
     }
     S.score += 50;
     ringFx(p.x, p.y, 36, info.color, 200);
+    snd('spPick');
   }
 
   function useBomb() {
     if (state !== 'playing' || !S || S.dead || S.bombs <= 0) return;
     S.bombs--;
+    snd('spBomb');
     S.flash = 0.55;
     S.shake = 0.9;
     S.inv = Math.max(S.inv, 0.8);
@@ -431,6 +442,7 @@
 
   function fireWeapon() {
     var x = S.x, y = S.y - 14, L = S.weapon;
+    snd('spShot');
     function b(dx, ang) { S.pb.push({ x: x + dx, y: y, vx: Math.sin(ang) * 560, vy: -Math.cos(ang) * 560, r: 3 }); }
     if (L === 1) b(0, 0);
     else if (L === 2) { b(-6, 0); b(6, 0); }

@@ -5,6 +5,8 @@
 
   var A = window.Arcade;
   if (!A) return;
+  // Soundeffekte über die gemeinsame Sound-Engine (Lautstärke wie in Snake)
+  function snd(name, arg) { if (A.sfx) A.sfx(name, arg); }
 
   var N = 14;                 // Spielfeld: N x N Felder
   var TAU = Math.PI * 2;
@@ -706,13 +708,14 @@
   function place(x, y, type) {
     var def = TOWERS[type];
     if (!canBuild(type, x, y)) return false;
-    if (S.gold < def.cost) { popText(x, y - 0.2, 'Zu wenig Gold', '#ff5d73'); return false; }
+    if (S.gold < def.cost) { popText(x, y - 0.2, 'Zu wenig Gold', '#ff5d73'); snd('tdNo'); return false; }
     S.gold -= def.cost;
     x = Math.round(x * 100) / 100; y = Math.round(y * 100) / 100;
     var t = { id: ++uid, x: x, y: y, type: type, lv: 0, cd: 0.25, mode: 'first', ang: -Math.PI / 2, spent: def.cost, age: 0, recoil: 0 };
     S.towers.push(t);
     pulse(t.x, t.y, def.lv[0].range, 0.9, def.color);
     puff(t.x, t.y, def.color, 8);
+    snd('tdBuild');
     return true;
   }
 
@@ -724,12 +727,13 @@
     if (!t) return;
     var cost = upgradeCost(t);
     if (!cost) return;
-    if (S.gold < cost) { popText(t.x, t.y - 0.3, 'Zu wenig Gold', '#ff5d73'); return; }
+    if (S.gold < cost) { popText(t.x, t.y - 0.3, 'Zu wenig Gold', '#ff5d73'); snd('tdNo'); return; }
     S.gold -= cost;
     t.spent += cost;
     t.lv++;
     pulse(t.x, t.y, TOWERS[t.type].lv[t.lv].range, 0.9, TOWERS[t.type].color);
     puff(t.x, t.y, TOWERS[t.type].color, 14, 2);
+    snd('tdUpgrade');
   }
   function refundOf(t) { return t.age < 5 ? t.spent : Math.floor(t.spent * SELL_RATE); }
   function sell(t) {
@@ -740,6 +744,7 @@
     if (S.selected === t) S.selected = null;
     popText(t.x, t.y - 0.2, '+' + back, '#ffb84d');
     puff(t.x, t.y, '#8c99b3', 8);
+    snd('tdSell');
   }
 
   // Antippen eines Turms wählt ihn aus (bzw. ab); sonst wird gebaut, wenn ein Turm gewählt ist
@@ -756,6 +761,7 @@
     var why = buildProblem(S.armed, p.x, p.y);
     if (!why) { place(p.x, p.y, S.armed); return true; }
     popText(x, y - 0.3, why, '#ff5d73');
+    snd('tdNo');
     return false;
   }
 
@@ -767,6 +773,7 @@
     S.queue = makeWave(S.wave);
     S.clock = 0;
     S.running = true;
+    snd('tdWave');
     S.autoWait = 0;
     S.baseFlash = 0;
   }
@@ -778,6 +785,7 @@
     S.score += 25 * S.wave;
     popText(N / 2, N / 2 - 0.4, 'Welle ' + S.wave + ' geschafft', '#3ddbc0');
     popText(N / 2, N / 2 + 0.2, '+' + bonus + ' Gold', '#ffb84d');
+    snd('tdWaveDone');
     if (autoOn) S.autoWait = 2.5;
   }
 
@@ -792,6 +800,7 @@
     };
     posAt(S.path, 0, e);
     S.enemies.push(e);
+    if (type === 'boss') snd('tdBoss');
   }
 
   function hit(e, dmg) {
@@ -810,8 +819,10 @@
       S.bossKills++;
       S.shake = 1;
       puff(e.x, e.y, ENEMIES.boss.color, 40, 3.5);
+      snd('tdBossDie');
     } else {
       puff(e.x, e.y, ENEMIES[e.type].color, 8, 1.8);
+      snd('tdKill');
     }
     popText(e.x, e.y - 0.25, '+' + e.gold, '#ffb84d');
   }
@@ -823,6 +834,7 @@
     S.baseFlash = 0.5;
     var b = S.path.base;
     popText(b.c + 0.5, b.r + 0.1, '−' + e.leak, '#ff5d73');
+    snd('tdLeak');
     if (S.lives <= 0) finish();
   }
 
@@ -846,6 +858,7 @@
     t.ang = Math.atan2(e.y - t.y, e.x - t.x);
     t.recoil = 1;
     var ox = t.x + Math.cos(t.ang) * 0.3, oy = t.y + Math.sin(t.ang) * 0.3;
+    snd(t.type === 'arrow' ? 'tdArrow' : t.type === 'cannon' ? 'tdCannon' : t.type === 'frost' ? 'tdFrost' : 'tdSniper');
     if (t.type === 'arrow') {
       S.shots.push({ k: 'arrow', x: ox, y: oy, target: e, lx: e.x, ly: e.y, dmg: st.dmg, v: 11, color: def.color });
     } else if (t.type === 'frost') {
@@ -871,6 +884,7 @@
       if (dx * dx + dy * dy <= lim * lim) hit(e, s.dmg);
     }
     pulse(s.tx, s.ty, s.splash, 0.35, s.color, true);
+    snd('tdBoom');
     puff(s.tx, s.ty, s.color, 10, 2.2);
   }
 
@@ -1751,6 +1765,7 @@
       text += ' +' + coins + ' Münzen.';
     }
     showOv(gaveUp ? 'Aufgegeben' : 'Basis gefallen', text, 'Nochmal');
+    if (!gaveUp) snd('death');
     D.pause.disabled = true;
     D.pause.textContent = 'Pause';
     setLocked(false);
