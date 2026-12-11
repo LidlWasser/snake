@@ -3689,8 +3689,9 @@ h1 {
 /* ---------- Hintergrundmusik (Endlosschleife) ---------- */
 (function () {
   var KEY = 'snake_music_on';
-  var on = true;
-  try { if (localStorage.getItem(KEY) === '0') on = false; } catch (e) {}
+  // standardmäßig aus; wer sie einmal eingeschaltet hat, behält das
+  var on = false;
+  try { if (localStorage.getItem(KEY) === '1') on = true; } catch (e) {}
 
   var VOL_KEY = 'snake_music_vol';
   var vol = 60;

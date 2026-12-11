@@ -130,10 +130,16 @@
   };
   var STYLE_KEYS = ['frei', 'gerade', 'kurvig', 'schnecke'];
 
-  /* Weg: selbstvermeidender Pfad auf dem groben Gitter aus xs × ys.
-     Zwischen zwei Bahnen liegt dadurch immer mindestens ein freies Feld, der Weg kreuzt sich nie. */
+  var MIN_LEN = 36, MAX_LEN = 80;   // Weglänge in Feldern (vom Rand bis zur Basis)
+
+  /* Weg: Pfad auf dem groben Gitter aus xs × ys, von einer Wand zur Basis an einer Wand.
+     Zwischen zwei Bahnen liegt immer mindestens ein freies Feld. Kreuzungen sind selten erlaubt
+     (meist keine, manchmal eine, selten zwei) und immer rechtwinklig mitten durch eine Gerade. */
   function randomWay(rng, style) {
-    for (var attempt = 0; attempt < 300; attempt++) {
+    var rc = rng();
+    // ergibt etwa: drei Viertel ohne Kreuzung, gut jede fünfte mit einer, etwa jede 20. mit zwei
+    var maxCross = rc < 0.65 ? 0 : (rc < 0.8 ? 1 : 2);
+    for (var attempt = 0; attempt < 400; attempt++) {
       var xs = axis(rng), ys = axis(rng), MX = xs.length, MY = ys.length;
       var side = Math.floor(rng() * 4);   // 0 links, 1 rechts, 2 oben, 3 unten
       var start, inward;
@@ -141,13 +147,27 @@
       else if (side === 1) { start = [MX - 1, Math.floor(rng() * MY)]; inward = 2; }
       else if (side === 2) { start = [Math.floor(rng() * MX), 0]; inward = 1; }
       else { start = [Math.floor(rng() * MX), MY - 1]; inward = 3; }
-      var want = 13 + Math.floor(rng() * 11);
-      var seen = {}, path = [start], budget = 5000, turnSide = rng() < 0.5 ? 1 : 3;
-      seen[start[0] + ',' + start[1]] = true;
-      var ok = (function dfs(prevDir) {
-        if (path.length - 1 >= want) return true;
-        if (--budget <= 0) return false;
+      var entryLen = side === 0 ? xs[start[0]] + 1 : side === 1 ? N - xs[start[0]] : side === 2 ? ys[start[1]] + 1 : N - ys[start[1]];
+      var target = MIN_LEN + Math.floor(rng() * (MAX_LEN - MIN_LEN - 8));
+      var idx = {}, crossAt = {}, path = [start], cross = 0, budget = 6000, turnSide = rng() < 0.5 ? 1 : 3;
+      var key = function (n) { return n[0] + ',' + n[1]; };
+      idx[key(start)] = 0;
+      var stepLen = function (a, b) { return Math.abs(xs[b[0]] - xs[a[0]]) + Math.abs(ys[b[1]] - ys[a[1]]); };
+      var onBorder = function (n) { return n[0] === 0 || n[1] === 0 || n[0] === MX - 1 || n[1] === MY - 1; };
+      var inside = function (n) { return n[0] >= 0 && n[1] >= 0 && n[0] < MX && n[1] < MY; };
+      // Knoten j wird geradeaus durchlaufen, und zwar quer zu Richtung d
+      var straightAcross = function (j, d) {
+        if (j <= 0 || j >= path.length - 1) return false;
+        var a = path[j - 1], n = path[j], b = path[j + 1];
+        var horiz = a[1] === n[1] && b[1] === n[1], vert = a[0] === n[0] && b[0] === n[0];
+        var dHoriz = DIRS[d][1] === 0;
+        return (horiz && !dHoriz) || (vert && dHoriz);
+      };
+      var ok = (function dfs(prevDir, len) {
         var cur = path[path.length - 1];
+        if (len >= target && path.length > 3 && onBorder(cur) && !crossAt[key(cur)]) return true;
+        if (len > MAX_LEN - 3) return false;
+        if (--budget <= 0) return false;
         var order;
         if (prevDir < 0) order = [inward];
         else if (style === 'gerade') order = rng() < 0.8 ? [prevDir, (prevDir + 1) % 4, (prevDir + 3) % 4] : [(prevDir + 1) % 4, prevDir, (prevDir + 3) % 4];
@@ -156,20 +176,42 @@
         else order = rng() < 0.45 ? [prevDir, (prevDir + 1) % 4, (prevDir + 3) % 4] : [(prevDir + 1) % 4, (prevDir + 3) % 4, prevDir];
         if (style !== 'schnecke' && prevDir >= 0 && order.length === 3 && rng() < 0.5) { var tmp = order[1]; order[1] = order[2]; order[2] = tmp; }
         for (var k = 0; k < order.length; k++) {
-          var dI = order[k], nx = cur[0] + DIRS[dI][0], ny = cur[1] + DIRS[dI][1];
-          if (nx < 0 || ny < 0 || nx >= MX || ny >= MY || seen[nx + ',' + ny]) continue;
-          seen[nx + ',' + ny] = true;
-          path.push([nx, ny]);
-          if (dfs(dI)) return true;
-          path.pop();
-          delete seen[nx + ',' + ny];
+          var dI = order[k], n = [cur[0] + DIRS[dI][0], cur[1] + DIRS[dI][1]];
+          if (!inside(n)) continue;
+          var j = idx[key(n)];
+          if (j === undefined) {
+            idx[key(n)] = path.length;
+            path.push(n);
+            if (dfs(dI, len + stepLen(cur, n))) return true;
+            path.pop();
+            delete idx[key(n)];
+            continue;
+          }
+          // Kreuzung: nur wenn noch erlaubt, quer durch eine gerade Strecke und gerade weiter
+          if (cross >= maxCross || crossAt[key(n)] || !straightAcross(j, dI) || rng() < 0.4) continue;
+          var n2 = [n[0] + DIRS[dI][0], n[1] + DIRS[dI][1]];
+          if (!inside(n2) || idx[key(n2)] !== undefined) continue;
+          cross++; crossAt[key(n)] = true;
+          path.push(n); path.push(n2); idx[key(n2)] = path.length - 1;
+          if (dfs(dI, len + stepLen(cur, n) + stepLen(n, n2))) return true;
+          path.pop(); path.pop(); delete idx[key(n2)]; delete crossAt[key(n)]; cross--;
         }
         return false;
-      })(-1);
+      })(-1, entryLen);
       if (!ok) continue;
+
       var cells = path.map(function (p) { return [xs[p[0]], ys[p[1]]]; });
       var c0 = cells[0];
       var entry = side === 0 ? [-1, c0[1]] : side === 1 ? [N, c0[1]] : side === 2 ? [c0[0], -1] : [c0[0], N];
+      // Ende: vom letzten Randknoten geradeaus bis an die Wand, dort steht die Basis
+      var last = path[path.length - 1], lc = cells[cells.length - 1], walls = [];
+      if (last[0] === 0) walls.push([0, lc[1]]);
+      if (last[0] === MX - 1) walls.push([N - 1, lc[1]]);
+      if (last[1] === 0) walls.push([lc[0], 0]);
+      if (last[1] === MY - 1) walls.push([lc[0], N - 1]);
+      var base = walls[Math.floor(rng() * walls.length)];
+      if (base[0] !== lc[0] || base[1] !== lc[1]) cells.push(base);
+
       var way = [entry];
       for (var i = 0; i < cells.length; i++) {
         var prev = way[way.length - 1], next = cells[i + 1];
@@ -177,8 +219,8 @@
         way.push(cells[i]);
       }
       var corners = way.length - 2, len = 0;
-      for (var j = 1; j < way.length; j++) len += Math.abs(way[j][0] - way[j - 1][0]) + Math.abs(way[j][1] - way[j - 1][1]);
-      if (corners < STYLES[style].minCorners || len < 38 || len > 80) continue;
+      for (var m = 1; m < way.length; m++) len += Math.abs(way[m][0] - way[m - 1][0]) + Math.abs(way[m][1] - way[m - 1][1]);
+      if (corners < STYLES[style].minCorners || len < MIN_LEN || len > MAX_LEN) continue;
       return way;
     }
     return MAPS.schlange.way; // Notfall, praktisch nie
