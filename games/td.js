@@ -298,7 +298,47 @@
     var blots = [];
     for (i = 0; i < 26; i++) blots.push({ x: rng() * N, y: rng() * N, r: 0.6 + rng() * 1.6, dark: rng() < 0.5 });
 
+    growHills(hills, path, water, obstacles);
     return { water: water, obstacles: obstacles, hills: hills, deco: deco, blots: blots };
+  }
+
+  /* Hügel zu kleinen Flächen (Plateaus) erweitern, auf denen Hügel-Truppen frei stehen.
+     Bewusst ohne Zufallszahlen: Größe und Form hängen nur von der Lage ab. So bleiben Weg,
+     Hindernisse und Wasser bestehender Karten-Codes exakt gleich, nur die Hügel wachsen. */
+  function growHills(hills, path, water, obstacles) {
+    var used = {}, i, k;
+    function key(c, r) { return c + ',' + r; }
+    for (i = 0; i < water.length; i++) used[key(water[i][0], water[i][1])] = true;
+    for (i = 0; i < obstacles.length; i++) used[key(Math.floor(obstacles[i].x), Math.floor(obstacles[i].y))] = true;
+    for (i = 0; i < hills.length; i++) used[key(hills[i].x - 0.5, hills[i].y - 0.5)] = true;
+    var NB = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+    for (i = 0; i < hills.length; i++) {
+      var h = hills[i], c0 = h.x - 0.5, r0 = h.y - 0.5;
+      var size = 2 + ((c0 * 7 + r0 * 13 + c0 * r0) % 4);     // 2–5 Felder
+      h.cells = [[c0, r0]];
+      for (var grow = 0; grow < 3 && h.cells.length < size; grow++) {
+        for (k = 0; k < NB.length && h.cells.length < size; k++) {
+          // reihum von den bisherigen Feldern aus wachsen, erst gerade Nachbarn, dann diagonale
+          var from = h.cells[(k + grow) % h.cells.length];
+          var c = from[0] + NB[(k + c0 + r0) % 4 + (k >= 4 ? 4 : 0)][0], r = from[1] + NB[(k + c0 + r0) % 4 + (k >= 4 ? 4 : 0)][1];
+          if (c < 0 || r < 0 || c >= N || r >= N || used[key(c, r)] || path.cells[r * N + c]) continue;
+          if (c === path.base.c && r === path.base.r) continue;
+          if (distToPath(path, c + 0.5, r + 0.5) < 1) continue;
+          // diagonale Felder nur, wenn sie an ein gerades Nachbarfeld der Fläche grenzen (keine Ecken-Brücken)
+          var touches = false;
+          for (var q = 0; q < h.cells.length; q++) if (Math.abs(h.cells[q][0] - c) + Math.abs(h.cells[q][1] - r) === 1) touches = true;
+          if (!touches) continue;
+          used[key(c, r)] = true;
+          h.cells.push([c, r]);
+        }
+      }
+      // Mittelpunkt der Fläche (für Markierungen)
+      var sx = 0, sy = 0;
+      for (k = 0; k < h.cells.length; k++) { sx += h.cells[k][0] + 0.5; sy += h.cells[k][1] + 0.5; }
+      h.cx = sx / h.cells.length; h.cy = sy / h.cells.length;
+      h.set = {};
+      for (k = 0; k < h.cells.length; k++) h.set[key(h.cells[k][0], h.cells[k][1])] = true;
+    }
   }
 
   function mapName(rng, biomeKey) {
@@ -574,29 +614,49 @@
   }
 
   /* Bauregeln. Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem
-     anderen Turm, nicht auf einem Hindernis oder im Wasser. Hügel sind reserviert: Hügel-Türme
-     (TOWERS[..].hill, z. B. der Sniper) nur dort und genau in der Mitte, alle anderen nie. */
-  function hillAt(x, y, reach) {
-    var hs = S.path.terrain.hills, best = null, bd = reach * reach;
+     anderen Turm, nicht auf einem Hindernis oder im Wasser. Hügel sind Flächen nur für Hügel-Truppen
+     (TOWERS[..].hill, z. B. der Sniper): dort frei platzierbar, auch mehrere; alle anderen nie. */
+  var HILL_MARGIN = 0.28;     // so weit muss eine Hügel-Truppe vom Rand der Fläche wegbleiben
+
+  // Hügelfläche unter dem Punkt (mit Mindestabstand zum Rand), sonst null
+  function hillOn(x, y, margin) {
+    var hs = S.path.terrain.hills, c = Math.floor(x), r = Math.floor(y), fx = x - c, fy = y - r;
     for (var i = 0; i < hs.length; i++) {
-      var dx = hs[i].x - x, dy = hs[i].y - y, d = dx * dx + dy * dy;
-      if (d < bd) { bd = d; best = hs[i]; }
+      var s = hs[i].set;
+      if (!s[c + ',' + r]) continue;
+      var L = fx < margin, R = fx > 1 - margin, U = fy < margin, D = fy > 1 - margin;
+      if ((L && !s[(c - 1) + ',' + r]) || (R && !s[(c + 1) + ',' + r]) || (U && !s[c + ',' + (r - 1)]) || (D && !s[c + ',' + (r + 1)])) return null;
+      if ((L && U && !s[(c - 1) + ',' + (r - 1)]) || (R && U && !s[(c + 1) + ',' + (r - 1)]) ||
+          (L && D && !s[(c - 1) + ',' + (r + 1)]) || (R && D && !s[(c + 1) + ',' + (r + 1)])) return null;
+      return hs[i];
     }
-    return best;
+    return null;
   }
-  // wo ein Turm dieses Typs landen würde: Hügel-Türme rasten auf dem nächsten Hügel ein
+  // Abstand zur nächsten Hügelfläche (0 = darauf), und das nächste Hügelfeld
+  function hillNearest(x, y) {
+    var hs = S.path.terrain.hills, best = Infinity, cell = null;
+    for (var i = 0; i < hs.length; i++) {
+      for (var k = 0; k < hs[i].cells.length; k++) {
+        var c = hs[i].cells[k][0], r = hs[i].cells[k][1];
+        var dx = Math.max(c - x, 0, x - (c + 1)), dy = Math.max(r - y, 0, y - (r + 1)), d = Math.sqrt(dx * dx + dy * dy);
+        if (d < best) { best = d; cell = hs[i].cells[k]; }
+      }
+    }
+    return { d: best, cell: cell };
+  }
+  // wo ein Turm dieses Typs landen würde: knapp neben einem Hügel rasten Hügel-Truppen auf dem nächsten Hügelfeld ein
   function snapFor(type, x, y) {
-    if (!TOWERS[type].hill) return { x: x, y: y };
-    var h = hillAt(x, y, 1.3);
-    return h ? { x: h.x, y: h.y, hill: h } : { x: x, y: y };
+    if (!TOWERS[type].hill || hillOn(x, y, HILL_MARGIN)) return { x: x, y: y };
+    var n = hillNearest(x, y);
+    if (n.cell && n.d < 0.9) return { x: n.cell[0] + 0.5, y: n.cell[1] + 0.5 };
+    return { x: x, y: y };
   }
   function buildProblem(type, x, y) {
     if (x < TOWER_R || y < TOWER_R || x > N - TOWER_R || y > N - TOWER_R) return 'Hier nicht';
     var T = S.path.terrain, i;
     if (TOWERS[type].hill) {
-      var h = hillAt(x, y, 0.05);
-      if (!h) return 'Nur auf Hügeln';
-      if (towerNear(h.x, h.y, 0.1)) return 'Hügel besetzt';
+      if (!hillOn(x, y, HILL_MARGIN)) return 'Nur auf Hügeln';
+      if (towerNear(x, y, TOWER_GAP)) return 'Zu nah an einem Turm';
       return null;
     }
     if (distToPath(S.path, x, y) < PATH_GAP) return 'Nicht auf den Weg';
@@ -610,7 +670,7 @@
       var o = T.obstacles[i], ox = o.x - x, oy = o.y - y, lim = o.r + TOWER_R * 0.85;
       if (ox * ox + oy * oy < lim * lim) return 'Da ist ein Hindernis';
     }
-    if (hillAt(x, y, T.hills.length ? T.hills[0].r + TOWER_R * 0.7 : 0)) return 'Hügel sind für Sniper';
+    if (hillNearest(x, y).d < TOWER_R * 0.7) return 'Hügel sind für Sniper';
     if (towerNear(x, y, TOWER_GAP)) return 'Zu nah an einem Turm';
     return null;
   }
@@ -1164,18 +1224,25 @@
     g.restore();
   }
 
+  // Umriss einer Hügelfläche als ein Pfad (Kreise je Feld + Brücken zu Nachbarfeldern), pad = größer/kleiner
+  function hillShape(g, h, pad, ox, oy) {
+    var rr = 0.5 + pad;
+    g.beginPath();
+    for (var k = 0; k < h.cells.length; k++) {
+      var c = h.cells[k][0], r = h.cells[k][1], cx = c + 0.5 + (ox || 0), cy = r + 0.5 + (oy || 0);
+      g.moveTo(cx + rr, cy); g.arc(cx, cy, rr, 0, TAU);
+      if (h.set[(c + 1) + ',' + r]) g.rect(cx, cy - rr, 1, 2 * rr);
+      if (h.set[c + ',' + (r + 1)]) g.rect(cx - rr, cy, 2 * rr, 1);
+      if (h.set[(c + 1) + ',' + r] && h.set[c + ',' + (r + 1)] && h.set[(c + 1) + ',' + (r + 1)]) g.rect(cx, cy, 1, 1);
+    }
+  }
   function drawHill(g, h, B) {
-    var grd = g.createRadialGradient(h.x - 0.12, h.y - 0.15, 0.05, h.x, h.y, h.r + 0.1);
-    grd.addColorStop(0, B.hill);
-    grd.addColorStop(1, B.hillEdge);
-    g.fillStyle = 'rgba(0,0,0,0.2)';
-    g.beginPath(); g.ellipse(h.x + 0.06, h.y + 0.1, h.r + 0.04, h.r * 0.85, 0, 0, TAU); g.fill();
-    g.fillStyle = grd;
-    g.beginPath(); g.ellipse(h.x, h.y, h.r + 0.04, h.r * 0.88, 0, 0, TAU); g.fill();
-    // Höhenlinien wie auf einer Karte
-    g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 0.022;
-    g.beginPath(); g.ellipse(h.x, h.y + 0.02, h.r * 0.68, h.r * 0.58, 0, 0, TAU); g.stroke();
-    g.beginPath(); g.ellipse(h.x, h.y + 0.01, h.r * 0.36, h.r * 0.3, 0, 0, TAU); g.stroke();
+    g.fillStyle = 'rgba(0,0,0,0.22)'; hillShape(g, h, 0.14, 0.06, 0.1); g.fill('nonzero');
+    g.fillStyle = B.hillEdge; hillShape(g, h, 0.14); g.fill('nonzero');
+    g.fillStyle = B.hill; hillShape(g, h, 0.05); g.fill('nonzero');
+    // obere Terrasse etwas heller, dadurch wirkt die Fläche erhöht
+    g.fillStyle = 'rgba(255,255,255,0.12)'; hillShape(g, h, -0.16); g.fill('nonzero');
+    g.fillStyle = 'rgba(255,255,255,0.08)'; hillShape(g, h, -0.32); g.fill('nonzero');
   }
 
   function drawDeco(g, d, kind) {
@@ -1293,15 +1360,10 @@
     }
     // Hügel hervorheben, wenn ein Hügel-Turm gewählt ist
     if (S.armed && TOWERS[S.armed].hill && state === 'playing') {
+      // die Flächen pulsieren leicht, damit man sieht, wo Hügel-Truppen hindürfen
       var hp = 0.5 + 0.5 * Math.sin(now / 250);
-      g.lineWidth = 0.05;
-      for (i = 0; i < T.hills.length; i++) {
-        var h = T.hills[i], taken = towerNear(h.x, h.y, 0.1);
-        g.strokeStyle = taken ? 'rgba(255,93,115,0.6)' : (isLight() ? 'rgba(20,30,50,' : 'rgba(255,255,255,') + (0.45 + 0.45 * hp) + ')';
-        g.setLineDash(taken ? [] : [0.15, 0.1]);
-        circ(g, h.x, h.y, h.r + 0.12 + 0.04 * hp); g.stroke();
-      }
-      g.setLineDash([]);
+      g.fillStyle = (isLight() ? 'rgba(20,30,50,' : 'rgba(255,255,255,') + (0.12 + 0.16 * hp) + ')';
+      for (i = 0; i < T.hills.length; i++) { hillShape(g, T.hills[i], 0.05); g.fill('nonzero'); }
     }
   }
 
@@ -1507,6 +1569,7 @@
       '<button class="hs-btn" id="tdReroll" type="button" aria-label="Neue Zufallskarte" title="Neue Zufallskarte">🎲</button>' +
       '<input id="tdCodeIn" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Karten-Code">' +
       '<button class="hs-btn" id="tdCodeGo" type="button">Laden</button></div>' +
+      '<button class="hs-btn" id="tdQuit" type="button" hidden>Runde aufgeben</button>' +
       '<button class="hs-btn" id="tdScores" type="button">Highscores</button></div>' +
     '</div>' +
     '<p class="td-mapname" id="tdMapName"></p>' +
@@ -1594,6 +1657,7 @@
     D.ovBtn.textContent = btn;
     // dice and code entry only for the random map, and not while a round is paused
     var rnd = mapKey === 'zufall' && state !== 'paused';
+    D.quit.hidden = state !== 'paused';
     D.reroll.hidden = !rnd;
     D.code.hidden = !rnd;
     D.ov.hidden = false;
@@ -1672,7 +1736,7 @@
     }
   }
 
-  function finish() {
+  function finish(gaveUp) {
     if (state === 'over') return;
     state = 'over';
     var done = S.running ? S.wave - 1 : S.wave;
@@ -1686,7 +1750,7 @@
       A.addCoins(coins);
       text += ' +' + coins + ' Münzen.';
     }
-    showOv('Basis gefallen', text, 'Nochmal');
+    showOv(gaveUp ? 'Aufgegeben' : 'Basis gefallen', text, 'Nochmal');
     D.pause.disabled = true;
     D.pause.textContent = 'Pause';
     setLocked(false);
@@ -1813,6 +1877,12 @@
       autoOn = !autoOn;
       D.auto.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
       if (S && autoOn && !S.running && S.wave > 0) S.autoWait = 1.5;
+    });
+    D.quit = q('tdQuit');
+    D.quit.addEventListener('click', function () {
+      if (state !== 'paused') return;
+      if (!confirm('Runde wirklich aufgeben? Punkte und Münzen bis hierhin werden gewertet.')) return;
+      finish(true);
     });
     D.reroll = q('tdReroll');
     D.reroll.addEventListener('click', function () { toReady(true); });
