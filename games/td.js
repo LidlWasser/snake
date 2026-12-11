@@ -6,7 +6,7 @@
   var A = window.Arcade;
   if (!A) return;
 
-  var N = 10;                 // Spielfeld: N x N Felder
+  var N = 14;                 // Spielfeld: N x N Felder
   var TAU = Math.PI * 2;
   var STEP = 1 / 60;
   var START_GOLD = 200;
@@ -20,24 +20,79 @@
   var MAPS = {
     schlange: {
       name: 'Schlange',
-      way: [[-1, 1], [8, 1], [8, 4], [1, 4], [1, 7], [8, 7], [8, 9], [9, 9]],
-      text: 'Drei Bahnen im Zickzack. Der Weg ist kurz, jeder Treffer zählt.'
+      way: [[-1, 1], [12, 1], [12, 5], [1, 5], [1, 9], [12, 9], [12, 12], [13, 12]],
+      text: 'Drei breite Bahnen im Zickzack mit viel Platz dazwischen.'
     },
     spirale: {
       name: 'Spirale',
-      way: [[-1, 0], [9, 0], [9, 9], [0, 9], [0, 2], [7, 2], [7, 7], [2, 7], [2, 4], [5, 4], [5, 5]],
+      way: [[-1, 0], [13, 0], [13, 13], [0, 13], [0, 2], [11, 2], [11, 11], [2, 11], [2, 4], [9, 4], [9, 9]],
       text: 'Ein langer Weg nach innen mit vielen Plätzen zwischen den Bahnen.'
     },
     kreuz: {
       name: 'Kreuzweg',
-      way: [[-1, 1], [8, 1], [8, 5], [1, 5], [1, 8], [5, 8], [5, 0]],
+      way: [[-1, 1], [12, 1], [12, 7], [1, 7], [1, 12], [7, 12], [7, 0]],
       text: 'Der Weg kreuzt sich zweimal. Türme an den Kreuzungen treffen alles doppelt.'
+    },
+    zufall: {
+      name: 'Zufall',
+      way: null, // wird bei jeder neuen Karte erzeugt
+      text: 'Jedes Mal ein neuer Weg. Mit 🎲 würfelst du eine andere Karte.'
     }
   };
-  var MAP_KEYS = ['schlange', 'spirale', 'kreuz'];
+  var MAP_KEYS = ['schlange', 'spirale', 'kreuz', 'zufall'];
   var pathCache = {};
 
+  /* Zufallskarte: selbstvermeidender Weg auf einem groben Gitter (jedes zweite Feld).
+     Dadurch liegt zwischen zwei Bahnen immer mindestens ein freies Feld für Türme,
+     und der Weg berührt oder kreuzt sich nie. */
+  function randomWay() {
+    var M = Math.floor((N - 1) / 2) + 1;          // Knoten pro Richtung (14 -> 7: Felder 0,2,...,12)
+    var DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    for (var attempt = 0; attempt < 200; attempt++) {
+      var want = 17 + Math.floor(Math.random() * 10);   // Schritte (je 2 Felder)
+      var start = [0, Math.floor(Math.random() * M)];
+      var seen = {}, path = [start], budget = 4000;
+      seen[start[0] + ',' + start[1]] = true;
+      var ok = (function dfs(prevDir) {
+        if (path.length - 1 >= want) return true;
+        if (--budget <= 0) return false;
+        var cur = path[path.length - 1];
+        // zufällige Reihenfolge, geradeaus etwas bevorzugt (längere Geraden)
+        var order = [0, 1, 2, 3].sort(function () { return Math.random() - 0.5; });
+        if (prevDir >= 0 && Math.random() < 0.45) { order.splice(order.indexOf(prevDir), 1); order.unshift(prevDir); }
+        for (var k = 0; k < 4; k++) {
+          var dI = order[k], nx = cur[0] + DIRS[dI][0], ny = cur[1] + DIRS[dI][1];
+          if (nx < 0 || ny < 0 || nx >= M || ny >= M || seen[nx + ',' + ny]) continue;
+          // die erste Strecke führt nach rechts ins Feld
+          if (path.length === 1 && dI !== 0) continue;
+          seen[nx + ',' + ny] = true;
+          path.push([nx, ny]);
+          if (dfs(dI)) return true;
+          path.pop();
+          delete seen[nx + ',' + ny];
+        }
+        return false;
+      })(-1);
+      if (!ok) continue;
+      // Knoten -> Feldkoordinaten, nur die Ecken behalten
+      var cells = path.map(function (p) { return [p[0] * 2, p[1] * 2]; });
+      var way = [[-1, cells[0][1]]];
+      for (var i = 0; i < cells.length; i++) {
+        var prev = way[way.length - 1], next = cells[i + 1];
+        if (next && ((prev[0] === cells[i][0] && cells[i][0] === next[0]) || (prev[1] === cells[i][1] && cells[i][1] === next[1]))) continue;
+        way.push(cells[i]);
+      }
+      return way;
+    }
+    return MAPS.schlange.way; // Notfall, praktisch nie
+  }
+  function rerollRandom() {
+    MAPS.zufall.way = randomWay();
+    delete pathCache.zufall;
+  }
+
   function buildPath(key) {
+    if (key === 'zufall' && !MAPS.zufall.way) rerollRandom();
     if (pathCache[key]) return pathCache[key];
     var way = MAPS[key].way;
     var pts = way.map(function (w) { return { x: w[0] + 0.5, y: w[1] + 0.5 }; });
@@ -76,6 +131,24 @@
     o.a = path.ang[i - 1];
     return o;
   }
+
+  // kürzester Abstand eines Punkts zur Mittellinie des Wegs (in Feldern)
+  function distToPath(path, x, y) {
+    var pts = path.pts, best = Infinity;
+    for (var i = 1; i < pts.length; i++) {
+      var ax = pts[i - 1].x, ay = pts[i - 1].y, bx = pts[i].x, by = pts[i].y;
+      var dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      var t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+      var ex = ax + dx * t - x, ey = ay + dy * t - y;
+      var d = ex * ex + ey * ey;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
+  }
+
+  var TOWER_R = 0.4;          // Radius eines Turms
+  var PATH_GAP = 0.82;        // Mindestabstand Turmmitte – Wegmitte
+  var TOWER_GAP = 0.8;        // Mindestabstand zwischen zwei Türmen
 
   /* ---------- Türme und Gegner ---------- */
 
@@ -126,6 +199,9 @@
   };
 
   function hpMul(w) { return Math.pow(1.16, w - 1); }
+  // die Wege sind auf dem 14er-Feld rund 1,5-mal so lang wie auf dem alten 10er-Feld;
+  // etwas schnellere Gegner halten die Schwierigkeit ungefähr gleich
+  var SPEED_MUL = 1.25;
 
   // Zusammensetzung einer Welle: Liste von { t: Typ, at: Sekunden nach Wellenbeginn }
   function makeWave(w) {
@@ -184,15 +260,27 @@
     S = {
       map: mapKey, path: path,
       gold: START_GOLD, lives: START_LIVES, wave: 0, score: 0, kills: 0, bossKills: 0,
-      towers: [], grid: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [],
+      towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [],
       queue: [], clock: 0, running: false, autoWait: 0,
       selected: null, armed: 'arrow', shake: 0, baseFlash: 0, time: 0
     };
-    for (var i = 0; i < N * N; i++) S.grid.push(null);
   }
 
-  function canBuild(c, r) {
-    return c >= 0 && r >= 0 && c < N && r < N && !S.path.cells[r * N + c] && !S.grid[r * N + c];
+  // Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem anderen Turm
+  function canBuild(x, y) {
+    if (x < TOWER_R || y < TOWER_R || x > N - TOWER_R || y > N - TOWER_R) return false;
+    if (distToPath(S.path, x, y) < PATH_GAP) return false;
+    var b = S.path.base, bx = b.c + 0.5 - x, by = b.r + 0.5 - y;
+    if (bx * bx + by * by < 0.9 * 0.9) return false;
+    return !towerNear(x, y, TOWER_GAP);
+  }
+  function towerNear(x, y, dist) {
+    var best = null, bd = dist * dist;
+    for (var i = 0; i < S.towers.length; i++) {
+      var t = S.towers[i], dx = t.x - x, dy = t.y - y, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
   }
 
   /* ---------- Effekte ---------- */
@@ -214,14 +302,14 @@
 
   /* ---------- Bauen, verbessern, verkaufen ---------- */
 
-  function place(c, r, type) {
+  function place(x, y, type) {
     var def = TOWERS[type];
-    if (!canBuild(c, r)) return false;
-    if (S.gold < def.cost) { popText(c + 0.5, r + 0.3, 'Zu wenig Gold', '#ff5d73'); return false; }
+    if (!canBuild(x, y)) return false;
+    if (S.gold < def.cost) { popText(x, y - 0.2, 'Zu wenig Gold', '#ff5d73'); return false; }
     S.gold -= def.cost;
-    var t = { id: ++uid, c: c, r: r, x: c + 0.5, y: r + 0.5, type: type, lv: 0, cd: 0.25, mode: 'first', ang: -Math.PI / 2, spent: def.cost, age: 0, recoil: 0 };
+    x = Math.round(x * 100) / 100; y = Math.round(y * 100) / 100;
+    var t = { id: ++uid, x: x, y: y, type: type, lv: 0, cd: 0.25, mode: 'first', ang: -Math.PI / 2, spent: def.cost, age: 0, recoil: 0 };
     S.towers.push(t);
-    S.grid[r * N + c] = t;
     pulse(t.x, t.y, def.lv[0].range, 0.9, def.color);
     puff(t.x, t.y, def.color, 8);
     return true;
@@ -248,21 +336,23 @@
     var back = refundOf(t);
     S.gold += back;
     S.towers.splice(S.towers.indexOf(t), 1);
-    S.grid[t.r * N + t.c] = null;
     if (S.selected === t) S.selected = null;
     popText(t.x, t.y - 0.2, '+' + back, '#ffb84d');
     puff(t.x, t.y, '#8c99b3', 8);
   }
 
-  function tap(c, r) {
-    var t = S.grid[r * N + c];
-    if (t) {
-      S.armed = null;
-      S.selected = S.selected === t ? null : t;
-      return;
-    }
-    if (S.armed && canBuild(c, r)) { place(c, r, S.armed); return; }
-    if (!S.armed) S.selected = null;
+  // Antippen eines Turms wählt ihn aus (bzw. ab); sonst wird gebaut, wenn ein Turm gewählt ist
+  function tapTower(x, y) {
+    var t = towerNear(x, y, 0.48);
+    if (!t) return false;
+    S.armed = null;
+    S.selected = S.selected === t ? null : t;
+    return true;
+  }
+  function tryPlace(x, y) {
+    if (S.armed && canBuild(x, y)) { place(x, y, S.armed); return true; }
+    if (S.armed) popText(x, y - 0.3, 'Hier nicht', '#ff5d73');
+    return false;
   }
 
   /* ---------- Wellen ---------- */
@@ -291,7 +381,7 @@
     var def = ENEMIES[type], w = S.wave;
     var hp = Math.round(def.hp * hpMul(w));
     var e = {
-      type: type, hp: hp, max: hp, speed: def.speed * (0.95 + Math.random() * 0.1), d: 0, x: 0, y: 0, a: 0,
+      type: type, hp: hp, max: hp, speed: def.speed * SPEED_MUL * (0.95 + Math.random() * 0.1), d: 0, x: 0, y: 0, a: 0,
       r: def.r, armor: def.armor || 0,
       gold: Math.round(def.gold * (1 + 0.04 * (w - 1))), pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
       leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10
@@ -702,14 +792,14 @@
       circ(g, show.x, show.y, TOWERS[show.type].lv[show.lv].range); g.fill(); g.stroke();
     }
     if (S.armed && hover && state === 'playing') {
-      var ok = canBuild(hover.c, hover.r), def = TOWERS[S.armed];
-      var hx = hover.c + 0.5, hy = hover.r + 0.5;
-      if (hover.c >= 0 && hover.r >= 0 && hover.c < N && hover.r < N) {
+      var hx = hover.x, hy = hover.y;
+      var ok = canBuild(hx, hy), def = TOWERS[S.armed];
+      if (hx >= 0 && hy >= 0 && hx <= N && hy <= N) {
         g.fillStyle = ok ? 'rgba(255,255,255,0.07)' : 'rgba(255,93,115,0.1)';
         g.strokeStyle = ok ? 'rgba(255,255,255,0.3)' : 'rgba(255,93,115,0.5)';
         g.lineWidth = 0.03;
-        if (ok) { circ(g, hx, hy, def.lv[0].range); g.fill(); g.stroke(); }
-        g.globalAlpha = ok ? 0.6 : 0.35;
+        circ(g, hx, hy, ok ? def.lv[0].range : TOWER_R + 0.05); g.fill(); g.stroke();
+        g.globalAlpha = ok ? 0.65 : 0.35;
         drawTowerShape(g, S.armed, 0, hx, hy, -Math.PI / 2, now, 0);
         g.globalAlpha = 1;
       }
@@ -821,8 +911,8 @@
   );
 
   var HTML =
-    '<header class="top"><h1>Tower Defense</h1><p class="sub">Tippen zum Bauen</p></header>' +
-    '<fieldset class="modes c3" id="tdMaps"><legend class="sr">Karte</legend></fieldset>' +
+    '<header class="top"><h1>Tower Defense</h1><p class="sub">Turm wählen, aufs Feld ziehen, loslassen</p></header>' +
+    '<fieldset class="modes" id="tdMaps"><legend class="sr">Karte</legend></fieldset>' +
     '<section class="stats" id="tdStats" aria-label="Spielstand">' +
       '<div class="stat"><span class="label">Welle</span><span class="value" id="tdWave">0</span></div>' +
       '<div class="stat"><span class="label">Leben</span><span class="value" id="tdLives">20</span></div>' +
@@ -830,9 +920,10 @@
       '<div class="stat"><span class="label">Punkte</span><span class="value" id="tdScore">0</span></div>' +
     '</section>' +
     '<div class="board-wrap" id="tdWrap">' +
-      '<canvas class="cv" id="tdCv" role="img" aria-label="Spielfeld mit 10 mal 10 Feldern"></canvas>' +
+      '<canvas class="cv" id="tdCv" role="img" aria-label="Spielfeld mit 14 mal 14 Feldern"></canvas>' +
       '<div class="overlay" id="tdOv"><p class="ov-title" id="tdOvTitle">Bereit?</p><p class="ov-text" id="tdOvText"></p>' +
       '<button class="btn" id="tdOvBtn" type="button">Spiel starten</button>' +
+      '<button class="hs-btn" id="tdReroll" type="button" hidden>🎲 Neue Zufallskarte</button>' +
       '<button class="hs-btn" id="tdScores" type="button">Highscores</button></div>' +
     '</div>' +
     '<div class="td-dock" id="tdDock">' +
@@ -891,7 +982,7 @@
       var a = S.armed ? TOWERS[S.armed] : null;
       setText('hint', D.hint, a
         ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + '. ' + statLine(S.armed, a.lv[0], null)
-        : 'Wähle einen Turm und tippe auf ein freies Feld. Tippe auf einen Turm, um ihn zu verbessern.');
+        : 'Wähle einen Turm, drück aufs Spielfeld, zieh ihn an eine freie Stelle neben dem Weg und lass los. Tippe auf einen Turm, um ihn zu verbessern.');
     }
 
     // Wellen-Knopf
@@ -917,6 +1008,8 @@
     D.ovTitle.textContent = title;
     D.ovText.textContent = text;
     D.ovBtn.textContent = btn;
+    // dice only for the random map, and not while a round is paused
+    D.reroll.hidden = !(mapKey === 'zufall' && state !== 'paused');
     D.ov.hidden = false;
   }
 
@@ -928,15 +1021,15 @@
 
   function bestScore() { return A.scores.best('td-' + mapKey); }
 
-  function toReady() {
+  function toReady(reroll) {
     state = 'ready';
+    if (reroll && mapKey === 'zufall') rerollRandom();
     newGame();
     showOv('Bereit?', MAPS[mapKey].text + ' Verteidige die Basis gegen immer stärkere Wellen. Rekord auf dieser Karte: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
     setLocked(false);
     cache = {};
   }
-
   function start() {
     newGame();
     state = 'playing';
@@ -984,10 +1077,12 @@
 
   function pauseForPanel() { if (state === 'playing') togglePause(); }
 
-  function cellAt(e) {
+  // Zeigerposition in Feld-Einheiten; mit dem Finger liegt die Vorschau etwas darüber, damit man sie sieht
+  function pointAt(e) {
     var r = cv.getBoundingClientRect();
     var x = (e.clientX - r.left) / r.width * N, y = (e.clientY - r.top) / r.height * N;
-    return { c: Math.floor(x), r: Math.floor(y) };
+    if (e.pointerType === 'touch') y -= 1.1;
+    return { x: x, y: y };
   }
 
   function anyPanelOpen() { return !!document.querySelector('.hs-panel:not([hidden])'); }
@@ -1054,7 +1149,7 @@
       if (!e.target.checked) return;
       mapKey = e.target.value;
       A.lsSet('arcade-td-map', mapKey);
-      if (state === 'ready' || state === 'over') toReady();
+      if (state === 'ready' || state === 'over') toReady(true);
     });
 
     // Turm-Knöpfe
@@ -1102,6 +1197,8 @@
       D.auto.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
       if (S && autoOn && !S.running && S.wave > 0) S.autoWait = 1.5;
     });
+    D.reroll = q('tdReroll');
+    D.reroll.addEventListener('click', function () { toReady(true); });
     D.scores = q('tdScores');
     D.scores.addEventListener('click', function () {
       pauseForPanel();
@@ -1114,19 +1211,32 @@
       if (b && e.detail) b.blur();
     });
 
-    // Eingabe auf dem Spielfeld
+    // Eingabe auf dem Spielfeld: Turm antippen = auswählen; mit gewähltem Bau-Turm drücken,
+    // an die gewünschte Stelle ziehen und loslassen = bauen
+    var placing = null;
     wrap.addEventListener('pointerdown', function (e) {
       if (!S || state !== 'playing') return;
       if (e.target.closest && e.target.closest('.overlay')) return;
-      var p = cellAt(e);
-      if (p.c < 0 || p.r < 0 || p.c >= N || p.r >= N) return;
-      if (e.pointerType === 'mouse') hover = p;
-      tap(p.c, p.r);
+      var raw = pointAt({ clientX: e.clientX, clientY: e.clientY, pointerType: 'mouse' });
+      if (raw.x < 0 || raw.y < 0 || raw.x > N || raw.y > N) return;
+      if (tapTower(raw.x, raw.y)) return;
+      if (!S.armed) { S.selected = null; return; }
+      placing = e.pointerId;
+      hover = pointAt(e);
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* not available: moves still arrive while over the board */ }
     });
     wrap.addEventListener('pointermove', function (e) {
-      if (e.pointerType === 'mouse') hover = cellAt(e);
+      if (placing === e.pointerId || e.pointerType === 'mouse') hover = pointAt(e);
     });
-    wrap.addEventListener('pointerleave', function () { hover = null; });
+    wrap.addEventListener('pointerup', function (e) {
+      if (placing !== e.pointerId) return;
+      placing = null;
+      var p = pointAt(e);
+      if (S && state === 'playing') tryPlace(p.x, p.y);
+      if (e.pointerType !== 'mouse') hover = null;
+    });
+    wrap.addEventListener('pointercancel', function () { placing = null; hover = null; });
+    wrap.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse' && placing === null) hover = null; });
     document.addEventListener('pointerup', function () {
       setTimeout(function () {
         var a = document.activeElement;
