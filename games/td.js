@@ -314,6 +314,70 @@
   }
   function rerollRandom() { setRandomSeed(Math.floor(Math.random() * SEED_MAX)); }
 
+  /* Aus den Eckpunkten (Feldmitten) eine weiche Linie machen:
+     - jede Ecke wird zu einem Bogen (Bézier mit der Ecke als Kontrollpunkt), Radius bis 1 Feld,
+       höchstens die halbe Länge der angrenzenden Strecken, damit Bögen sich nie überlappen
+     - lange Geraden schlängeln sich leicht (Ausschlag max. 0,18 Felder, damit zwischen zwei Bahnen
+       weiterhin Türme passen); Geraden mit einer Kreuzung bleiben gerade */
+  function smoothPath(way, round, wiggle) {
+    var P = way.map(function (w) { return { x: w[0] + 0.5, y: w[1] + 0.5 }; });
+    var n = P.length, i, j;
+    // Felder, über die der Weg zweimal läuft (Kreuzungen)
+    var count = {}, crossSeg = [];
+    function cellsOf(a, b, fn) {
+      var sx = Math.sign(b[0] - a[0]), sy = Math.sign(b[1] - a[1]), x = a[0], y = a[1];
+      for (;;) { fn(x + ',' + y); if (x === b[0] && y === b[1]) break; x += sx; y += sy; }
+    }
+    for (i = 1; i < n; i++) cellsOf(way[i - 1], way[i], function (k) { count[k] = (count[k] || 0) + 1; });
+    for (i = 1; i < n; i++) {
+      var hasCross = false;
+      cellsOf(way[i - 1], way[i], function (k) { if (count[k] > 2 || (count[k] > 1 && k !== way[i - 1].join(',') && k !== way[i].join(','))) hasCross = true; });
+      crossSeg[i - 1] = hasCross;
+    }
+    function len(a, b) { return Math.abs(b.x - a.x) + Math.abs(b.y - a.y); }
+    var r = [0];
+    for (j = 1; j < n - 1; j++) r[j] = round * Math.min(1, len(P[j - 1], P[j]) / 2, len(P[j], P[j + 1]) / 2);
+    r[n - 1] = 0;
+
+    var out = [{ x: P[0].x, y: P[0].y }];
+    for (i = 0; i < n - 1; i++) {
+      var A = P[i], B = P[i + 1], L = len(A, B);
+      var ux = (B.x - A.x) / L, uy = (B.y - A.y) / L;
+      var s0 = r[i], s1 = L - r[i + 1];
+      var S = { x: A.x + ux * s0, y: A.y + uy * s0 }, E = { x: A.x + ux * s1, y: A.y + uy * s1 };
+      if (i > 0) out.push(S);
+      var straight = s1 - s0;
+      if (wiggle > 0 && straight >= 4 && !crossSeg[i]) {
+        // ganze Zahl Halbwellen, damit die Welle an beiden Enden bei 0 ist
+        var half = Math.max(1, Math.round(straight / 2.6));
+        var steps = Math.ceil(straight / 0.2);
+        for (j = 1; j < steps; j++) {
+          var s = straight * j / steps, off = wiggle * Math.sin(Math.PI * half * s / straight);
+          out.push({ x: S.x + ux * s - uy * off, y: S.y + uy * s + ux * off });
+        }
+      }
+      if (i + 1 < n - 1) {
+        // Bogen um die Ecke B, vom Ende dieser Strecke zum Anfang der nächsten
+        out.push(E);
+        var C = P[i + 2], L2 = len(B, C), vx = (C.x - B.x) / L2, vy = (C.y - B.y) / L2;
+        var S2 = { x: B.x + vx * r[i + 1], y: B.y + vy * r[i + 1] };
+        for (j = 1; j < 10; j++) {
+          var t = j / 10, a1 = (1 - t) * (1 - t), b1 = 2 * (1 - t) * t, c1 = t * t;
+          out.push({ x: a1 * E.x + b1 * B.x + c1 * S2.x, y: a1 * E.y + b1 * B.y + c1 * S2.y });
+        }
+      } else {
+        out.push({ x: B.x, y: B.y });
+      }
+    }
+    // doppelte Punkte entfernen (Strecke 0 würde die Richtung verfälschen)
+    var clean = [out[0]];
+    for (i = 1; i < out.length; i++) {
+      var q = clean[clean.length - 1];
+      if (Math.abs(out[i].x - q.x) + Math.abs(out[i].y - q.y) > 1e-6) clean.push(out[i]);
+    }
+    return clean;
+  }
+
   function buildPath(key) {
     if (key === 'zufall' && MAPS.zufall.seed === null) {
       var saved = A.lsGet('arcade-td-seed', null);
@@ -331,11 +395,14 @@
     } else {
       biome = M.biome; way = M.way; name = M.name; style = null;
     }
-    var pts = way.map(function (w) { return { x: w[0] + 0.5, y: w[1] + 0.5 }; });
+    // Form: wie rund die Kurven sind und ob lange Geraden sich schlängeln
+    var round = key === 'zufall' ? 0.55 + 0.45 * rng() : 0.85;
+    var wiggle = key === 'zufall' ? (rng() < 0.4 ? 0 : 0.1 + 0.08 * rng()) : 0;
+    var pts = smoothPath(way, round, wiggle);
     var cum = [0], ang = [], i;
     for (i = 1; i < pts.length; i++) {
       var dx = pts[i].x - pts[i - 1].x, dy = pts[i].y - pts[i - 1].y;
-      cum.push(cum[i - 1] + Math.abs(dx) + Math.abs(dy));
+      cum.push(cum[i - 1] + Math.sqrt(dx * dx + dy * dy));
       ang.push(Math.atan2(dy, dx));
     }
     var cells = [];
