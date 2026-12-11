@@ -1,7 +1,7 @@
 {
   "name": "Snake Arcade",
   "short_name": "Snake",
-  "description": "Snake mit Spielmodi, Skins und Erfolgen",
+  "description": "Snake, Tower Defense und Space Defender in einer App",
   "lang": "de",
   "start_url": "./",
   "scope": "./",

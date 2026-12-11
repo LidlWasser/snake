@@ -948,10 +948,53 @@ h1 {
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 
+/* game selection + shared bits for all games */
+.game, .hub { display: grid; gap: 16px; }
+.hub-list { display: grid; gap: 12px; }
+.game-card {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 14px 12px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--fg);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.game-card:hover { border-color: var(--snake); }
+.game-card:active { transform: scale(0.99); }
+.game-card:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.gc-ico {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.gc-ico svg { width: 46px; height: 46px; display: block; }
+.gc-title { display: block; font: 700 1.25rem/1.2 var(--font-display); }
+.gc-desc { display: block; margin-top: 2px; color: var(--muted); font-size: 0.8125rem; line-height: 1.35; }
+.gc-rec { display: grid; gap: 2px; justify-items: end; align-self: start; }
+.gc-val { font: 700 1.125rem/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.hub-foot { margin: 0; color: var(--muted); font-size: 0.8125rem; text-align: center; }
+.cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.modes.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
 </style>
 
 <main class="app">
   <div class="bar">
+    <button class="icon-btn" id="backBtn" type="button" hidden aria-label="Zur Spielauswahl" title="Spielauswahl">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
     <label class="player" for="playerName">
       <span class="label">Name</span>
       <input id="playerName" type="text" maxlength="16" placeholder="Dein Name" autocomplete="nickname">
@@ -964,6 +1007,16 @@ h1 {
     </div>
   </div>
 
+  <section class="hub" id="hub" aria-label="Spielauswahl">
+    <header class="top">
+      <h1>Snake Arcade</h1>
+      <p class="sub">Wähle dein Spiel</p>
+    </header>
+    <div class="hub-list" id="hubList"></div>
+    <p class="hub-foot">Name, Münzen und Musik gelten für alle Spiele.</p>
+  </section>
+
+  <section class="game" id="gameSnake" hidden>
   <header class="top">
     <h1>Snake</h1>
     <p class="sub">Pfeiltasten, WASD oder wischen</p>
@@ -1024,6 +1077,14 @@ h1 {
       <button class="btn ghost" id="pauseBtn" type="button" disabled>Pause</button>
     </div>
   </div>
+
+  <div class="pad" id="pad" aria-label="Steuerkreuz">
+    <button type="button" data-dir="up" aria-label="Hoch">&#8593;</button>
+    <button type="button" data-dir="left" aria-label="Links">&#8592;</button>
+    <button type="button" data-dir="down" aria-label="Runter">&#8595;</button>
+    <button type="button" data-dir="right" aria-label="Rechts">&#8594;</button>
+  </div>
+  </section>
 
   <div class="hs-panel" id="setPanel" hidden role="dialog" aria-labelledby="setTitle">
     <div class="hs-card">
@@ -1128,13 +1189,9 @@ h1 {
     </div>
   </div>
 
-  <div class="pad" id="pad" aria-label="Steuerkreuz">
-    <button type="button" data-dir="up" aria-label="Hoch">&#8593;</button>
-    <button type="button" data-dir="left" aria-label="Links">&#8592;</button>
-    <button type="button" data-dir="down" aria-label="Runter">&#8595;</button>
-    <button type="button" data-dir="right" aria-label="Rechts">&#8594;</button>
-  </div>
 </main>
+
+<script src="games/arcade.js"></script>
 
 <script>
 (function () {
@@ -3396,6 +3453,7 @@ h1 {
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Escape') { closePanels(); return; }
+    if (!Arcade.is('snake')) return;
     // typing a name or moving a slider must not steer the snake
     var tg = e.target;
     if (tg && (tg.type === 'text' || tg.type === 'range')) return;
@@ -3555,7 +3613,7 @@ h1 {
   /* ---------- settings (gear) ---------- */
   var setPanel = document.getElementById('setPanel');
   document.getElementById('setBtn').addEventListener('click', function () {
-    pauseForPanel();
+    Arcade.pause();
     setPanel.hidden = false;
   });
   document.getElementById('setClose').addEventListener('click', function () { setPanel.hidden = true; });
@@ -3599,6 +3657,31 @@ h1 {
   resize();
   last = performance.now();
   raf = requestAnimationFrame(loop);
+
+  /* ---------- Spielauswahl: Snake anmelden ---------- */
+
+  // Münzen, Hinweise und der Name aus der oberen Leiste gelten für alle Spiele
+  Arcade.addCoins = addCoins;
+  Arcade.toast = toast;
+  Arcade.playerName = playerName;
+  Arcade.register({
+    id: 'snake',
+    title: 'Snake',
+    blurb: 'Der Klassiker mit Modi, Skins und Erfolgen',
+    icon: '<svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 39h19a8 8 0 0 0 0-16H19a6 6 0 0 1 0-12h12" stroke="#3ddbc0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 39h19a8 8 0 0 0 0-16H19a6 6 0 0 1 0-12h12" stroke="#7ff0dc" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1 7" opacity=".7"/><circle cx="35" cy="11" r="5" fill="#7ff0dc"/><circle cx="36.4" cy="9.6" r="1.4" fill="#062720"/><path d="M40 11h4m-2 0 2-2m-2 2 2 2" stroke="#ff5d73" stroke-width="1.6" stroke-linecap="round"/><circle cx="9" cy="23" r="3.4" fill="#ffb84d"/></svg>',
+    root: document.getElementById('gameSnake'),
+    record: function () {
+      var top = 0;
+      Object.keys(MODE_LABELS).forEach(function (m) {
+        var l = loadScores(m);
+        if (l[0] && l[0].score > top) top = l[0].score;
+      });
+      return top;
+    },
+    enter: function () { resize(); },
+    leave: function () { pauseForPanel(); closePanels(); },
+    pause: function () { pauseForPanel(); }
+  });
 })();
 </script>
 
@@ -4100,7 +4183,7 @@ h1 {
 (function () {
   var msg = document.getElementById('saveMsg');
   var fileInput = document.getElementById('saveFile');
-  function isGameKey(k) { return /^snake[-_]/.test(k); }
+  function isGameKey(k) { return /^(snake|arcade)[-_]/.test(k); }
 
   document.getElementById('saveExport').addEventListener('click', function () {
     var data = {};
@@ -4159,6 +4242,9 @@ h1 {
   });
 })();
 </script>
+
+<script src="games/td.js"></script>
+<script src="games/space.js"></script>
 
 <script>
 /* ---------- Web-App: offline-fähig machen (nur über https oder localhost) ---------- */
