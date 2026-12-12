@@ -549,8 +549,18 @@
       ]
     }
   };
-  var TOWER_KEYS = ['arrow', 'cannon', 'frost', 'sniper'];
-  TOWER_KEYS.forEach(function (k) { if (TOWERS[k].hill) TOWERS[k].air = true; });
+  /* Aufklärer: Hilfs-Truppe ohne eigenen Angriff (support). Türme in seinem Radius bekommen
+     Thermalsicht. max = wie viele davon auf einer Karte stehen dürfen. */
+  TOWERS.scout = {
+    name: 'Aufklärer', short: 'Aufklärer', color: '#b98cff', cost: 120, info: 'Gibt Türmen in seinem Radius Thermalsicht, greift selbst nicht an. Nur einer pro Karte, nur auf Hügeln',
+    hill: true, support: true, max: 1,
+    lv: [
+      { range: 1.8 },
+      { range: 2.4, cost: 90, gain: 'Größerer Radius' }
+    ]
+  };
+  var TOWER_KEYS = ['arrow', 'cannon', 'frost', 'sniper', 'scout'];
+  TOWER_KEYS.forEach(function (k) { if (TOWERS[k].hill && !TOWERS[k].support) TOWERS[k].air = true; });
   // Fähigkeiten für das Turm-Menü (Name + Erklärung)
   var ABIL = {
     air:     { name: 'Luftabwehr',      text: 'trifft auch Flieger' },
@@ -562,11 +572,15 @@
     nova:    { name: 'Frostwelle',      text: 'bremst alle Gegner in Reichweite, auch gepanzerte' },
     splash:  { name: 'Flächenschaden',  text: 'die Explosion trifft mehrere Gegner' },
     slow:    { name: 'Verlangsamen',    text: 'bremst getroffene Gegner' },
-    hill:    { name: 'Hügel-Truppe',    text: 'steht nur auf Hügeln' }
+    hill:    { name: 'Hügel-Truppe',    text: 'steht nur auf Hügeln' },
+    support: { name: 'Aufklärung',      text: 'Türme im Radius bekommen Thermalsicht' },
+    single:  { name: 'Einzelstück',     text: 'nur einer pro Karte' },
+    scouted: { name: 'Thermalsicht',    text: 'durch den Aufklärer' }
   };
   // Liste der Fähigkeiten eines Turms auf einer Stufe
   function towerAbils(type, lv) {
     var d = TOWERS[type], st = d.lv[lv], a = [];
+    if (d.support) return ['support', 'hill', 'single'];
     a.push(d.air ? 'air' : 'ground');
     if (d.hill) a.push('hill');
     if (st.splash) a.push('splash');
@@ -581,6 +595,7 @@
   // was ein Turm auf einer Stufe kann, als kurzer Text für die Info-Zeile
   function towerTraits(type, lv) {
     var d = TOWERS[type], st = d.lv[lv || 0], a = [];
+    if (d.support) return 'Hilfs-Truppe · gibt Thermalsicht';
     a.push(d.air ? 'Boden + Luft' : 'nur Boden');
     if (d.dmgType === 'blast' || st.blast) a.push('trifft Gepanzerte');
     if (d.thermal || st.thermal) a.push('Thermalsicht');
@@ -853,6 +868,7 @@
   function buildProblem(type, x, y) {
     if (x < TOWER_R || y < TOWER_R || x > N - TOWER_R || y > N - TOWER_R) return 'Hier nicht';
     var T = S.path.terrain, i;
+    if (TOWERS[type].max && countOf(type) >= TOWERS[type].max) return 'Nur ' + TOWERS[type].max + ' ' + TOWERS[type].name + ' pro Karte';
     if (TOWERS[type].hill) {
       if (!hillOn(x, y)) return 'Nur auf Hügeln';
       if (towerNear(x, y, TOWER_GAP)) return 'Zu nah an einem Turm';
@@ -869,9 +885,14 @@
       var o = T.obstacles[i], ox = o.x - x, oy = o.y - y, lim = o.r + TOWER_R * 0.85;
       if (ox * ox + oy * oy < lim * lim) return 'Da ist ein Hindernis';
     }
-    if (hillNearest(x, y).d < TOWER_R * 0.7) return 'Hügel sind für Sniper';
+    if (hillNearest(x, y).d < TOWER_R * 0.7) return 'Hügel sind für Hügel-Truppen';
     if (towerNear(x, y, TOWER_GAP)) return 'Zu nah an einem Turm';
     return null;
+  }
+  function countOf(type) {
+    var n = 0;
+    for (var i = 0; i < S.towers.length; i++) if (S.towers[i].type === type) n++;
+    return n;
   }
   function canBuild(type, x, y) { return !buildProblem(type, x, y); }
   function towerNear(x, y, dist) {
@@ -1071,7 +1092,19 @@
   /* ---------- Schritt der Spiellogik ---------- */
 
   // Thermalsicht eines Turms (später auch per Upgrade oder Aufklärer)
-  function hasThermal(t) { return !!(TOWERS[t.type].thermal || TOWERS[t.type].lv[t.lv].thermal); }
+  function hasThermal(t) { return ownThermal(t) || scoutedBy(t); }
+  function ownThermal(t) { return !!(TOWERS[t.type].thermal || TOWERS[t.type].lv[t.lv].thermal); }
+  // steht der Turm im Radius eines Aufklärers? (der Aufklärer selbst greift nicht an)
+  function scoutedBy(t) {
+    if (TOWERS[t.type].support) return null;
+    for (var i = 0; i < S.towers.length; i++) {
+      var o = S.towers[i];
+      if (!TOWERS[o.type].support) continue;
+      var dx = o.x - t.x, dy = o.y - t.y, r = TOWERS[o.type].lv[o.lv].range;
+      if (dx * dx + dy * dy <= r * r) return o;
+    }
+    return null;
+  }
 
   // die drei Fragen: erreichen – sehen – schaden
   function canReach(t, e) { return !e.fly || !!TOWERS[t.type].air; }
@@ -1184,7 +1217,7 @@
     var spotters = [];
     for (i = 0; i < S.towers.length; i++) {
       t = S.towers[i];
-      if (hasThermal(t)) spotters.push({ x: t.x, y: t.y, r: TOWERS[t.type].lv[t.lv].range });
+      if (!TOWERS[t.type].support && hasThermal(t)) spotters.push({ x: t.x, y: t.y, r: TOWERS[t.type].lv[t.lv].range });
     }
 
     // Gegner (die Liste kann während der Schleife wachsen: Brut, Verstärkung)
@@ -1237,6 +1270,7 @@
       t = S.towers[i];
       t.age += dt;
       if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 6);
+      if (TOWERS[t.type].support) continue;
       t.cd -= dt;
       if (t.cd > 0) continue;
       var st = TOWERS[t.type].lv[t.lv];
@@ -1352,6 +1386,18 @@
       g.fillStyle = '#eaffff';
       circ(g, 0, 0, 0.09); g.fill();
       g.globalAlpha = 1;
+    } else if (type === 'scout') {
+      // Auge mit kreisendem Radarstrahl
+      var sw = now / 900;
+      g.save(); g.rotate(sw);
+      g.globalAlpha = 0.35;
+      g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 0.36, -0.5, 0.25); g.closePath(); g.fill();
+      g.restore();
+      g.globalAlpha = 1;
+      g.beginPath(); g.moveTo(-0.27, 0); g.quadraticCurveTo(0, -0.24, 0.27, 0); g.quadraticCurveTo(0, 0.24, -0.27, 0); g.closePath();
+      g.fillStyle = '#efe4ff'; g.fill();
+      g.fillStyle = col; circ(g, 0, 0, 0.1); g.fill();
+      g.fillStyle = '#10182a'; circ(g, 0, 0, 0.045); g.fill();
     } else {
       g.rotate(ang);
       if (type === 'arrow') {
@@ -1815,9 +1861,24 @@
       }
     }
 
+    // gewählter Aufklärer: Linien zu den Türmen, denen er Thermalsicht gibt
+    if (S.selected && TOWERS[S.selected.type].support) {
+      g.strokeStyle = 'rgba(185,140,255,0.7)'; g.lineWidth = 0.03; g.setLineDash([0.08, 0.08]);
+      for (i = 0; i < S.towers.length; i++) {
+        var lt = S.towers[i];
+        if (scoutedBy(lt) === S.selected) { g.beginPath(); g.moveTo(S.selected.x, S.selected.y); g.lineTo(lt.x, lt.y); g.stroke(); }
+      }
+      g.setLineDash([]);
+    }
     for (i = 0; i < S.towers.length; i++) {
       var t = S.towers[i];
       drawTowerShape(g, t.type, t.lv, t.x, t.y, t.ang, now, t.recoil);
+      if (!ownThermal(t) && scoutedBy(t)) {
+        // kleines lila Auge oben rechts: sieht Geister dank Aufklärer
+        g.fillStyle = '#10182a'; circ(g, t.x + 0.3, t.y - 0.3, 0.1); g.fill();
+        g.fillStyle = '#b98cff'; circ(g, t.x + 0.3, t.y - 0.3, 0.07); g.fill();
+        g.fillStyle = '#10182a'; circ(g, t.x + 0.3, t.y - 0.3, 0.03); g.fill();
+      }
     }
     if (S.selected) {
       g.strokeStyle = light ? '#1b2740' : '#ffffff'; g.lineWidth = 0.05;
@@ -1963,7 +2024,8 @@
     '.modes.c4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
     '#tdDiff .mode span{min-height:38px;font-size:.875rem}' +
     '.td-dock{display:grid;align-content:start;gap:8px;min-height:148px}' +
-    '.td-build{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}' +
+    '.td-build{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}' +
+    '.tw-btn span:not(.tw-cost){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem}' +
     '.tw-btn{display:grid;justify-items:center;gap:1px;min-width:0;padding:7px 4px 6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;color:var(--fg);font:500 .8125rem var(--font-display);cursor:pointer;touch-action:manipulation}' +
     '.tw-btn:hover{border-color:var(--muted)}' +
     '.tw-btn[aria-pressed=true]{border-color:var(--snake);box-shadow:inset 0 0 0 1px var(--snake)}' +
@@ -2090,14 +2152,18 @@
     function f1(v) { return v.toFixed(1); }
     function pct(v) { return Math.round(v * 100) + ' %'; }
     function sec(v) { return v.toFixed(1) + ' s'; }
-    row('Schaden', st.dmg, nx && nx.dmg, f0);
-    row('Schüsse/s', 1 / st.rate, nx && 1 / nx.rate, f1);
-    row('Schaden/s', st.dmg / st.rate, nx && nx.dmg / nx.rate, f0);
-    row('Reichweite', st.range, nx && nx.range, f1);
+    if (def.support) row('Radius', st.range, nx && nx.range, f1);
+    else {
+      row('Schaden', st.dmg, nx && nx.dmg, f0);
+      row('Schüsse/s', 1 / st.rate, nx && 1 / nx.rate, f1);
+      row('Schaden/s', st.dmg / st.rate, nx && nx.dmg / nx.rate, f0);
+      row('Reichweite', st.range, nx && nx.range, f1);
+    }
     if (st.splash) row('Explosion', st.splash, nx && nx.splash, function (v) { return v.toFixed(2); });
     if (st.slow) { row('Bremst', st.slow, nx && nx.slow, pct); row('Bremsdauer', st.slowT, nx && nx.slowT, sec); }
     if (st.burn || (nx && nx.burn)) row('Feuer/s', st.burn ? st.burn.dps : null, nx && nx.burn ? nx.burn.dps : null, f0);
     var have = towerAbils(t.type, t.lv), next = nx ? towerAbils(t.type, t.lv + 1) : have;
+    if (!ownThermal(t) && scoutedBy(t)) { have = have.concat('scouted'); next = next.concat('scouted'); }
     var ab = have.map(function (k) { return '<div class="td-ab"><b>' + ABIL[k].name + '</b><span>' + ABIL[k].text + '</span></div>'; });
     next.forEach(function (k) { if (have.indexOf(k) < 0) ab.push('<div class="td-ab new"><b>' + ABIL[k].name + '</b><span>' + ABIL[k].text + '</span></div>'); });
     // Fähigkeiten, die erst auf späteren Stufen kommen (ausgegraut)
@@ -2108,7 +2174,9 @@
     }
     return '<div><div class="td-sec">Werte' + (nx ? ' · nächste Stufe' : '') + '</div><div class="td-tbl">' + rows.join('') + '</div></div>' +
       '<div><div class="td-sec">Fähigkeiten</div><div class="td-abl">' + ab.join('') + '</div></div>' +
-      '<div class="td-sum"><span>Gesamtschaden <b>' + Math.round(t.dmgDone || 0) + '</b></span><span>Besiegt <b>' + (t.kills || 0) + '</b></span></div>';
+      (def.support
+        ? '<div class="td-sum"><span>Türme mit Thermalsicht <b>' + S.towers.filter(function (o) { return scoutedBy(o) === t; }).length + '</b></span></div>'
+        : '<div class="td-sum"><span>Gesamtschaden <b>' + Math.round(t.dmgDone || 0) + '</b></span><span>Besiegt <b>' + (t.kills || 0) + '</b></span></div>');
   }
 
   function refreshUI() {
@@ -2124,7 +2192,7 @@
       var key = TOWER_KEYS[i];
       var on = S.armed === key ? 'true' : 'false';
       if (cache['tw' + i] !== on) { cache['tw' + i] = on; b.setAttribute('aria-pressed', on); }
-      var poor = S.gold < TOWERS[key].cost;
+      var poor = S.gold < TOWERS[key].cost || (TOWERS[key].max && countOf(key) >= TOWERS[key].max);
       if (cache['twp' + i] !== poor) { cache['twp' + i] = poor; b.classList.toggle('poor', poor); }
     }
 
@@ -2141,6 +2209,8 @@
       if (cache.upOff !== upOff) { cache.upOff = upOff; D.up.disabled = upOff; }
       setText('sellTxt', D.sell, 'Verkaufen · +' + refundOf(t));
       setText('modeTxt', D.mode, 'Ziel: ' + TARGET_LABEL[t.mode]);
+      var noMode = !!def.support;
+      if (cache.noMode !== noMode) { cache.noMode = noMode; D.mode.hidden = noMode; }
     } else {
       var a = S.armed ? TOWERS[S.armed] : null;
       setText('hint', D.hint, a
@@ -2159,6 +2229,7 @@
   }
 
   function statLine(type, st, next) {
+    if (TOWERS[type].support) return 'Radius ' + st.range.toFixed(1) + (next ? ' → ' + next.range.toFixed(1) : '') + '.';
     var s = 'Schaden ' + st.dmg + (next ? ' → ' + next.dmg : '') +
       ' · ' + (1 / st.rate).toFixed(1) + '/s' +
       ' · Reichweite ' + st.range.toFixed(1) + (next ? ' → ' + next.range.toFixed(1) : '');
@@ -2494,7 +2565,7 @@
       if (tg && (tg.type === 'text' || tg.type === 'range')) return;
       if (anyPanelOpen()) return;
       var code = e.code;
-      var m = /^(Digit|Numpad)([1-4])$/.exec(code);
+      var m = /^(Digit|Numpad)([1-5])$/.exec(code);
       if (m) {
         if (S && state === 'playing') { S.selected = null; S.armed = TOWER_KEYS[+m[2] - 1]; }
         return;
