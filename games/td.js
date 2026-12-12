@@ -498,11 +498,16 @@
   var PATH_GAP = 0.82;        // Mindestabstand Turmmitte – Wegmitte
   var TOWER_GAP = 0.8;        // Mindestabstand zwischen zwei Türmen
 
-  /* ---------- Türme und Gegner ---------- */
+  /* ---------- Türme und Gegner ----------
+     Jeder Turm beantwortet bei jedem Gegner drei Fragen (siehe canTarget):
+       1. Erreiche ich ihn?  air     – trifft Flieger (alle Hügel-Truppen tun das automatisch)
+       2. Sehe ich ihn?      thermal – Thermalsicht, nur damit sieht man Geister
+       3. Schade ich ihm?    dmgType – 'normal' (Geschosse) oder 'blast' (Explosion/chemisch);
+                             gepanzerte Gegner nehmen nur 'blast'-Schaden */
 
   var TOWERS = {
     arrow: {
-      name: 'Pfeilturm', short: 'Pfeil', color: '#3ddbc0', cost: 50, info: 'Schnell und günstig',
+      name: 'Pfeilturm', short: 'Pfeil', color: '#3ddbc0', cost: 50, info: 'Schnell und günstig', dmgType: 'normal', air: true,
       lv: [
         { dmg: 7, rate: 0.5, range: 2.3 },
         { dmg: 12, rate: 0.42, range: 2.5, cost: 55 },
@@ -510,7 +515,7 @@
       ]
     },
     cannon: {
-      name: 'Kanone', short: 'Kanone', color: '#ffb84d', cost: 100, info: 'Explosion trifft mehrere Gegner, auch schussfeste; keine Flieger',
+      name: 'Kanone', short: 'Kanone', color: '#ffb84d', cost: 100, info: 'Explosion trifft mehrere Gegner, auch gepanzerte', dmgType: 'blast',
       lv: [
         { dmg: 24, rate: 1.5, range: 2.3, splash: 0.85 },
         { dmg: 42, rate: 1.4, range: 2.5, splash: 1.0, cost: 90 },
@@ -518,7 +523,7 @@
       ]
     },
     frost: {
-      name: 'Frostturm', short: 'Frost', color: '#8ceeff', cost: 75, info: 'Bremst Gegner aus',
+      name: 'Frostturm', short: 'Frost', color: '#8ceeff', cost: 75, info: 'Bremst Gegner aus', dmgType: 'normal',
       lv: [
         { dmg: 3, rate: 0.85, range: 2.1, slow: 0.45, slowT: 1.5 },
         { dmg: 5, rate: 0.75, range: 2.3, slow: 0.55, slowT: 2.0, cost: 60 },
@@ -526,7 +531,7 @@
       ]
     },
     sniper: {
-      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, deckt getarnte Gegner auf. Nur auf Hügeln', hill: true,
+      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, sieht Geister (Thermalsicht). Nur auf Hügeln', dmgType: 'normal', hill: true, thermal: true,
       lv: [
         { dmg: 55, rate: 2.0, range: 4.2 },
         { dmg: 100, rate: 1.8, range: 4.7, cost: 120 },
@@ -535,32 +540,43 @@
     }
   };
   var TOWER_KEYS = ['arrow', 'cannon', 'frost', 'sniper'];
+  TOWER_KEYS.forEach(function (k) { if (TOWERS[k].hill) TOWERS[k].air = true; });
+  // was ein Turm kann, als kurzer Text für die Info-Zeile
+  function towerTraits(type) {
+    var d = TOWERS[type], a = [];
+    a.push(d.air ? 'Boden + Luft' : 'nur Boden');
+    if (d.dmgType === 'blast') a.push('trifft Gepanzerte');
+    if (d.thermal) a.push('Thermalsicht');
+    return a.join(' · ');
+  }
   var TARGETS = ['first', 'strong', 'weak'];
   var TARGET_LABEL = { first: 'Erster', strong: 'Stärkster', weak: 'Schwächster' };
 
   /* ---------- Gegner ----------
      Alle Gegner folgen demselben Bauplan (Körper mit Umriss, Augen in Laufrichtung, Lebensleiste)
-     und haben eine eigene Silhouette (shape). Fähigkeiten:
-       fly     fliegt auf direktem Weg zur Basis, Kanonen treffen ihn nicht
-       stealth getarnt: nur angreifbar, solange ein Scharfschütze ihn in Reichweite hat
-       proof   schussfest: nur Explosionen schaden ihm
-       armor   zieht von jedem Treffer etwas ab (mindestens 25 % kommen durch)
-       heal    heilt Gegner in der Nähe
-       split   zerfällt beim Tod in kleine Brut
-     cost = Bedrohung, mit der der Wellen-Generator rechnet. */
+     und haben eine eigene Silhouette (shape). Fähigkeiten kommen aus dem Skill-Baukasten SKILLS
+     (skills: [...] am Gegner, split: Anzahl der Brut). cost = Bedrohung für den Wellen-Generator. */
+  var SKILLS = {
+    fly:   { name: 'Flug',      text: 'schwebt über der Bahn – nur Türme mit Luftabwehr treffen' },
+    ghost: { name: 'Geist',     text: 'unsichtbar – nur Türme mit Thermalsicht sehen ihn' },
+    armor: { name: 'Panzerung', text: 'normale Geschosse prallen ab – nur Explosionen schaden' },
+    heal:  { name: 'Heiler',    text: 'heilt Gegner in der Nähe' },
+    split: { name: 'Teilt sich', text: 'zerfällt beim Tod in kleine Brut' }
+  };
+  var SKILL_KEYS = ['fly', 'ghost', 'armor', 'heal', 'split'];
   var ENEMIES = {
     bug:      { name: 'Krabbler',  hp: 20,  speed: 1.15, gold: 5,   pts: 10,  r: 0.27, color: '#e8556b', leak: 1,  cost: 1,   gap: 0.6,  shape: 'round' },
     runner:   { name: 'Flitzer',   hp: 13,  speed: 2.1,  gold: 5,   pts: 12,  r: 0.23, color: '#ffb84d', leak: 1,  cost: 1,   gap: 0.4,  shape: 'dart' },
     swarm:    { name: 'Schwärmer', hp: 7,   speed: 1.55, gold: 2,   pts: 4,   r: 0.17, color: '#6fd35b', leak: 1,  cost: 0.4, gap: 0.22, shape: 'round' },
-    tank:     { name: 'Panzer',    hp: 95,  speed: 0.78, gold: 16,  pts: 35,  r: 0.36, color: '#7a6cf0', leak: 2,  cost: 5,   gap: 1.6,  shape: 'shell', armor: 2 },
-    splitter: { name: 'Brüter',    hp: 45,  speed: 0.95, gold: 9,   pts: 20,  r: 0.32, color: '#b96ee0', leak: 1,  cost: 3,   gap: 1.1,  shape: 'sac', split: 3 },
+    tank:     { name: 'Panzer',    hp: 95,  speed: 0.78, gold: 16,  pts: 35,  r: 0.36, color: '#7a6cf0', leak: 2,  cost: 5,   gap: 1.6,  shape: 'shell', skills: ['armor'] },
+    splitter: { name: 'Brüter',    hp: 45,  speed: 0.95, gold: 9,   pts: 20,  r: 0.32, color: '#b96ee0', leak: 1,  cost: 3,   gap: 1.1,  shape: 'sac', skills: ['split'], split: 3 },
     mite:     { name: 'Brut',      hp: 6,   speed: 1.5,  gold: 1,   pts: 3,   r: 0.15, color: '#d89cf2', leak: 1,  cost: 0,   gap: 0.2,  shape: 'round' },
-    healer:   { name: 'Heiler',    hp: 40,  speed: 0.95, gold: 10,  pts: 22,  r: 0.29, color: '#3fd1a0', leak: 1,  cost: 3,   gap: 1.2,  shape: 'round', heal: true },
-    flyer:    { name: 'Flieger',   hp: 24,  speed: 1.15, gold: 7,   pts: 16,  r: 0.25, color: '#5fb6ff', leak: 1,  cost: 2,   gap: 0.7,  shape: 'wing', fly: true },
-    stealth:  { name: 'Schatten',  hp: 30,  speed: 1.35, gold: 8,   pts: 20,  r: 0.26, color: '#8f80c8', leak: 1,  cost: 2.5, gap: 0.7,  shape: 'dart', stealth: true },
-    golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', proof: true },
-    phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', fly: true, stealth: true },
-    boss:     { name: 'Koloss',    hp: 800, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', armor: 4 }
+    healer:   { name: 'Heiler',    hp: 40,  speed: 0.95, gold: 10,  pts: 22,  r: 0.29, color: '#3fd1a0', leak: 1,  cost: 3,   gap: 1.2,  shape: 'round', skills: ['heal'] },
+    flyer:    { name: 'Flieger',   hp: 24,  speed: 1.15, gold: 7,   pts: 16,  r: 0.25, color: '#5fb6ff', leak: 1,  cost: 2,   gap: 0.7,  shape: 'wing', skills: ['fly'] },
+    stealth:  { name: 'Schatten',  hp: 30,  speed: 1.35, gold: 8,   pts: 20,  r: 0.26, color: '#8f80c8', leak: 1,  cost: 2.5, gap: 0.7,  shape: 'dart', skills: ['ghost'] },
+    golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', skills: ['armor'] },
+    phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', skills: ['fly', 'ghost'] },
+    boss:     { name: 'Koloss',    hp: 800, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] }
   };
   // dunklere Umrissfarbe je Gegner
   (function () {
@@ -568,26 +584,23 @@
       var c = ENEMIES[k].color, n = parseInt(c.slice(1), 16);
       var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
       ENEMIES[k].edge = 'rgb(' + Math.round(r * 0.42) + ',' + Math.round(g * 0.42) + ',' + Math.round(b * 0.42) + ')';
+      // Skills auch als Schalter am Gegner (def.fly, def.ghost …), damit Abfragen kurz bleiben
+      var sk = ENEMIES[k].skills = ENEMIES[k].skills || [];
+      SKILL_KEYS.forEach(function (s) { if (s !== 'split') ENEMIES[k][s] = sk.indexOf(s) >= 0; });
     });
   })();
   function abilityText(t) {
-    var d = ENEMIES[t], a = [];
-    if (d.fly) a.push('fliegt');
-    if (d.stealth) a.push('getarnt');
-    if (d.proof) a.push('schussfest');
-    if (d.armor) a.push('gepanzert');
-    if (d.heal) a.push('heilt');
-    if (d.split) a.push('teilt sich');
-    return a.join(', ');
+    return ENEMIES[t].skills.map(function (s) { return SKILLS[s].name; }).join(', ');
   }
   // kurze Erklärung, wenn ein Gegner mit Fähigkeit zum ersten Mal auftaucht
   var INTRO = {
-    splitter: 'zerfällt in Brut',
-    healer: 'heilt Gegner in der Nähe',
-    flyer: 'fliegt direkt zur Basis – Kanonen treffen nicht',
-    stealth: 'getarnt – nur ein Sniper deckt ihn auf',
-    golem: 'schussfest – nur Kanonen-Explosionen helfen',
-    phantom: 'fliegt und ist getarnt'
+    tank: SKILLS.armor.text,
+    splitter: SKILLS.split.text,
+    healer: SKILLS.heal.text,
+    flyer: SKILLS.fly.text,
+    stealth: SKILLS.ghost.text,
+    golem: SKILLS.armor.text,
+    phantom: 'fliegt und ist ein Geist'
   };
 
   /* ---------- Schwierigkeitsstufen ----------
@@ -715,7 +728,7 @@
   function newGame() {
     var path = buildPath(mapKey), Dd = DIFFS[diffKey];
     S = {
-      map: mapKey, path: path, flyPath: makeFlyPath(path), diff: diffKey,
+      map: mapKey, path: path, diff: diffKey,
       gold: Dd.gold, lives: Dd.lives, wave: 0, score: 0, kills: 0, bossKills: 0,
       towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [],
       queue: [], clock: 0, running: false, autoWait: 0, introduced: {},
@@ -899,25 +912,18 @@
     if (autoOn) S.autoWait = 2.5;
   }
 
-  // Flugroute: gerade vom Eingang zur Basis (Flieger kürzen den Weg ab)
-  function makeFlyPath(path) {
-    var a = path.pts[0], b = { x: path.base.c + 0.5, y: path.base.r + 0.5 };
-    var dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
-    return { pts: [a, b], cum: [0, len], ang: [Math.atan2(dy, dx)], total: len };
-  }
-
   // opts: { d, path } um Brut oder Verstärkung mitten auf dem Weg erscheinen zu lassen
   function spawnEnemy(type, opts) {
     var def = ENEMIES[type], w = Math.max(1, S.wave), Dd = DIFFS[S.diff];
     var hp = Math.round(def.hp * Math.pow(Dd.hp, w - 1));
     var e = {
       type: type, hp: hp, max: hp, speed: def.speed * SPEED_MUL * Dd.speed * (0.95 + Math.random() * 0.1),
-      d: 0, x: 0, y: 0, a: 0, r: def.r, armor: def.armor || 0,
+      d: 0, x: 0, y: 0, a: 0, r: def.r,
       gold: Math.round(def.gold * (1 + 0.04 * (w - 1))), pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
       leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10,
-      fly: !!def.fly, stealth: !!def.stealth, proof: !!def.proof, heal: !!def.heal, split: def.split || 0,
+      fly: def.fly, ghost: def.ghost, armor: def.armor, heal: def.heal, split: def.split || 0,
       seen: false, healT: 1 + Math.random(), summonT: 6, immT: 0,
-      path: def.fly ? S.flyPath : S.path
+      path: S.path
     };
     if (opts) { e.d = opts.d; e.path = opts.path || e.path; }
     posAt(e.path, e.d, e);
@@ -931,14 +937,14 @@
     return e;
   }
 
-  // blast = Explosionsschaden; schussfeste Gegner nehmen nur den
+  // blast = Explosions-/Chemieschaden; gepanzerte Gegner nehmen nur den
   function hit(e, dmg, blast) {
     if (e.dead) return;
-    if (e.proof && !blast) {
-      if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'immun', '#c8ccd2'); e.immT = 1.2; }
+    if (e.armor && !blast) {
+      if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'prallt ab', '#c8ccd2'); e.immT = 1.2; }
       return;
     }
-    e.hp -= Math.max(dmg * 0.25, dmg - e.armor);
+    e.hp -= dmg;
     e.flash = 0.1;
     if (e.hp <= 0) kill(e);
   }
@@ -977,13 +983,14 @@
 
   /* ---------- Schritt der Spiellogik ---------- */
 
-  // kann dieser Turm diesen Gegner überhaupt angreifen?
-  function canTarget(t, e) {
-    if (e.stealth && !e.seen) return false;           // getarnt und von keinem Sniper entdeckt
-    if (e.fly && t.type === 'cannon') return false;   // Kanonenkugeln treffen keine Flieger
-    if (e.proof && t.type !== 'cannon') return false; // schussfest: nur Explosionen
-    return true;
-  }
+  // Thermalsicht eines Turms (später auch per Upgrade oder Aufklärer)
+  function hasThermal(t) { return !!TOWERS[t.type].thermal; }
+
+  // die drei Fragen: erreichen – sehen – schaden
+  function canReach(t, e) { return !e.fly || !!TOWERS[t.type].air; }
+  function canSee(t, e) { return !e.ghost || hasThermal(t); }
+  function canHurt(t, e) { return !e.armor || TOWERS[t.type].dmgType === 'blast'; }
+  function canTarget(t, e) { return canReach(t, e) && canSee(t, e) && canHurt(t, e); }
 
   function pickTarget(t, st) {
     var best = null, bv = 0, i;
@@ -992,7 +999,7 @@
       if (e.dead || !canTarget(t, e)) continue;
       var dx = e.x - t.x, dy = e.y - t.y, lim = st.range + e.r;
       if (dx * dx + dy * dy > lim * lim) continue;
-      // "Erster" = wer am weitesten ist (Flieger nach Anteil ihrer kürzeren Route)
+      // "Erster" = wer am weitesten ist
       var v = t.mode === 'strong' ? e.hp : (t.mode === 'weak' ? -e.hp : e.d / e.path.total);
       if (best === null || v > bv) { best = e; bv = v; }
     }
@@ -1051,10 +1058,11 @@
       if (S.autoWait <= 0) startWave();
     }
 
-    // Scharfschützen decken getarnte Gegner in ihrer Reichweite auf
+    // Geister sind nur für Türme mit Thermalsicht sichtbar; e.seen steuert nur die Darstellung
     var spotters = [];
     for (i = 0; i < S.towers.length; i++) {
-      if (S.towers[i].type === 'sniper') spotters.push({ x: S.towers[i].x, y: S.towers[i].y, r: TOWERS.sniper.lv[S.towers[i].lv].range });
+      t = S.towers[i];
+      if (hasThermal(t)) spotters.push({ x: t.x, y: t.y, r: TOWERS[t.type].lv[t.lv].range });
     }
 
     // Gegner (die Liste kann während der Schleife wachsen: Brut, Verstärkung)
@@ -1072,7 +1080,7 @@
         continue;
       }
       posAt(e.path, e.d, e);
-      if (e.stealth) {
+      if (e.ghost) {
         e.seen = false;
         for (var sp = 0; sp < spotters.length && !e.seen; sp++) {
           var sx = e.x - spotters[sp].x, sy = e.y - spotters[sp].y, sr = spotters[sp].r + e.r;
@@ -1246,11 +1254,11 @@
   /* Einheitlicher Bauplan für alle Gegner:
      Schatten am Boden → (Flieger schweben darüber) → Körper in eigener Silhouette mit dunklem Umriss
      → Merkmal der Fähigkeit → zwei Augen, die in Laufrichtung schauen → Lebensleiste.
-     Getarnte Gegner sind nur schemenhaft zu sehen, bis ein Sniper sie aufdeckt. */
+     Geister sind nur schemenhaft zu sehen, solange kein Turm mit Thermalsicht sie erfasst. */
   function drawEnemy(g, e, now) {
     var def = ENEMIES[e.type], r = e.r, k;
     var col = e.flash > 0 ? '#ffffff' : def.color, edge = def.edge;
-    var hidden = e.stealth && !e.seen;
+    var hidden = e.ghost && !e.seen;
     var alpha = hidden ? 0.22 + 0.1 * Math.sin(now / 180 + e.seed) : 1;
     var lift = e.fly ? 0.24 + 0.04 * Math.sin(now / 170 + e.seed) : 0;
     var bob = e.fly ? 0 : Math.abs(Math.sin(now / 110 + e.seed)) * 0.025;
@@ -1348,8 +1356,8 @@
     circ(g, ex + er * 0.35, ey, er * 0.5); g.fill();
     g.restore();
 
-    // Tarnung: gestrichelter Umriss, solange niemand ihn sieht; aufgedeckt ein lila Ring
-    if (e.stealth) {
+    // Geist: gestrichelter Umriss, solange niemand ihn sieht; erfasst ein lila Ring
+    if (e.ghost) {
       g.save();
       g.strokeStyle = hidden ? 'rgba(200,190,255,0.5)' : 'rgba(190,150,255,0.9)';
       g.lineWidth = 0.035;
@@ -1367,7 +1375,7 @@
       g.fillStyle = e.hp / e.max > 0.5 ? '#46e36a' : (e.hp / e.max > 0.25 ? '#ffb84d' : '#ff5d73');
       g.fillRect(bx, top, bw * Math.max(0, e.hp / e.max), 0.06);
     }
-    if (e.proof) {
+    if (e.armor) {
       // kleines Schild-Symbol: nur Explosionen helfen
       g.fillStyle = '#c8ccd2'; g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 0.02;
       var sx = e.x + r * 0.9, sy = top - 0.02;
@@ -1870,7 +1878,7 @@
     if (t) {
       var def = TOWERS[t.type], st = def.lv[t.lv], uc = upgradeCost(t);
       var next = uc ? def.lv[t.lv + 1] : null;
-      setText('ih', D.ih, def.name + ' · Stufe ' + (t.lv + 1) + ' von ' + def.lv.length);
+      setText('ih', D.ih, def.name + ' · Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + ' · ' + towerTraits(t.type));
       setText('ip', D.ip, statLine(t.type, st, next));
       setText('upTxt', D.up, uc ? 'Verbessern · ' + uc : 'Höchste Stufe');
       var upOff = !uc || S.gold < uc;
@@ -1880,7 +1888,7 @@
     } else {
       var a = S.armed ? TOWERS[S.armed] : null;
       setText('hint', D.hint, a
-        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + '. ' + statLine(S.armed, a.lv[0], null)
+        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + ' (' + towerTraits(S.armed) + '). ' + statLine(S.armed, a.lv[0], null)
         : 'Wähle einen Turm, drück aufs Spielfeld, zieh ihn an eine freie Stelle neben dem Weg und lass los. Tippe auf einen Turm, um ihn zu verbessern.');
     }
 
