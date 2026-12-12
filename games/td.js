@@ -635,7 +635,9 @@
     guard:    { name: 'Schildträger', hp: 50, speed: 0.9, gold: 12, pts: 26,  r: 0.31, color: '#4fa3ff', leak: 1,  cost: 3.5, gap: 1.2,  shape: 'round', skills: ['shield'], shieldPct: 0.8 },
     golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', skills: ['armor'] },
     phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', skills: ['fly', 'ghost'] },
-    boss:     { name: 'Koloss',    hp: 480, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] }
+    boss:     { name: 'Koloss',    hp: 480, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] },
+    // Endboss der Kampagne: riesig und langsam, NICHT gepanzert – jeder Turm kann ihn treffen
+    titan:    { name: 'Titan',     hp: 2500, speed: 0.35, gold: 0,  pts: 3000, r: 0.62, color: '#ff8a3d', leak: 0,  cost: 0,   gap: 4,    shape: 'titan' }
   };
   // dunklere Umrissfarbe je Gegner
   (function () {
@@ -661,7 +663,8 @@
     frostling: SKILLS.icy.text,
     guard: SKILLS.shield.text,
     golem: SKILLS.armor.text,
-    phantom: 'fliegt und ist ein Geist'
+    phantom: 'fliegt und ist ein Geist',
+    titan: 'Endboss! Schild bei 2/3, Verstärkung bei 1/3'
   };
 
   /* ---------- Schwierigkeitsstufen ----------
@@ -669,22 +672,22 @@
      jede höhere bringt eigene Gegner dazu. hp = Lebenszuwachs pro Welle. */
   var DIFFS = {
     leicht: {
-      name: 'Leicht', gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
+      name: 'Leicht', rounds: 30, final: 6, gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
       unlock: { bug: 1, runner: 2, swarm: 4, tank: 8 },
       text: 'Nur einfache Gegner und viel Gold. Münzen ×0,5.'
     },
     normal: {
-      name: 'Normal', gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
+      name: 'Normal', rounds: 40, final: 9, gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
       unlock: { bug: 1, runner: 2, swarm: 4, tank: 6, splitter: 7, flyer: 9, frostling: 11, healer: 12, guard: 13 },
       text: 'Dazu Brüter, Flieger, Frostlinge, Heiler und Schildträger.'
     },
     schwer: {
-      name: 'Schwer', gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
+      name: 'Schwer', rounds: 50, final: 12, gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
       unlock: { bug: 1, runner: 2, swarm: 3, tank: 5, splitter: 6, flyer: 7, frostling: 7, stealth: 8, healer: 9, golem: 11, guard: 12 },
       text: 'Dazu Geister (nur mit Thermalsicht zu sehen) und gepanzerte Golems, der Koloss ruft Verstärkung. Münzen ×1,5.'
     },
     albtraum: {
-      name: 'Albtraum', gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
+      name: 'Albtraum', rounds: 60, final: 16, gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
       unlock: { bug: 1, runner: 1, swarm: 2, tank: 4, splitter: 4, flyer: 5, frostling: 5, stealth: 6, healer: 7, golem: 8, guard: 8, phantom: 12 },
       text: 'Alle Gegner, dazu Phantome (fliegende Geister). Münzen ×2.'
     }
@@ -693,6 +696,29 @@
 
   // Lebenspunkte der Basis; ein durchgekommener Gegner zieht sein restliches Leben ab
   var BASE_HP = 100;
+
+  /* Spielmodi. Kampagne: feste Rundenzahl je Stufe (rounds), am Ende der Titan.
+     Gegner werden dort langsamer stärker (bis final-fach in der letzten Welle),
+     Turmstufe 3 gibt es ab einem Drittel, Stufe 4 ab der Hälfte der Runden.
+     Endlos: wie bisher, Leben wächst pro Welle um den Faktor hp, ohne Ende. */
+  var MODES = { kampagne: { name: 'Kampagne' }, endlos: { name: 'Endlos' } };
+  var MODE_KEYS = ['kampagne', 'endlos'];
+
+  // Lebens-Faktor der Gegner in Welle w
+  function hpMul(w, diff, mode) {
+    var Dd = DIFFS[diff];
+    if (mode !== 'kampagne') return Math.pow(Dd.hp, w - 1);
+    var f = Math.min(1, Math.max(0, (w - 1) / (Dd.rounds - 1)));
+    return Math.pow(Dd.final, Math.pow(f, 0.8));
+  }
+  // ab welcher Welle die nächste Stufe eines Turms gekauft werden kann (0 = sofort)
+  function lvGate(t) {
+    if (!S || S.mode !== 'kampagne') return 0;
+    var nx = t.lv + 1, R = DIFFS[S.diff].rounds;
+    if (nx >= 3) return Math.round(R / 2);
+    if (nx >= 2) return Math.round(R / 3);
+    return 0;
+  }
 
   // die Wege sind auf dem 14er-Feld rund 1,5-mal so lang wie auf dem alten 10er-Feld;
   // etwas schnellere Gegner halten die Schwierigkeit ungefähr gleich
@@ -711,8 +737,8 @@
   /* Zusammensetzung einer Welle: Liste von { t: Typ, at: Sekunden nach Wellenbeginn }.
      Feste Zufallszahlen je Welle und Stufe: dieselbe Welle ist in jeder Runde gleich. */
   var waveCache = {};
-  function makeWave(w, diffKey) {
-    var ck = diffKey + ':' + w;
+  function makeWave(w, diffKey, mode) {
+    var ck = mode + ':' + diffKey + ':' + w;
     if (waveCache[ck]) return waveCache[ck].map(function (s) { return { t: s.t, at: s.at }; });
     var Dd = DIFFS[diffKey], rng = rngFrom(w * 7919 + DIFF_KEYS.indexOf(diffKey) * 104729 + 17);
     var q = [], at = 0;
@@ -723,7 +749,13 @@
     function open(t) { return Dd.unlock[t] !== undefined && w >= Dd.unlock[t]; }
     var budget = (6 + 2.2 * (w - 1)) * Dd.budget;
 
-    if (w % 10 === 0) {
+    if (mode === 'kampagne' && w === Dd.rounds) {
+      // letzte Welle: großes Gefolge, dann der Titan
+      var guards = ['bug', 'tank', 'golem', 'healer', 'guard', 'runner'].filter(open);
+      var per = budget * 0.7 / guards.length;
+      guards.forEach(function (t) { add(t, Math.max(2, Math.round(per / ENEMIES[t].cost)), ENEMIES[t].gap); });
+      add('titan', 1, 4);
+    } else if (w % 10 === 0) {
       // Boss-Welle: Begleiter vorweg, dann der Koloss (später mehrere)
       var escort = ['bug', 'tank', 'golem', 'healer'].filter(open);
       var each = budget * 0.55 / escort.length;
@@ -763,10 +795,10 @@
   // Vorschau als Chips: Farbpunkt des Gegners, Name, Anzahl, Fähigkeit in Lila
   var chipCache = {};
   function waveChips(w) {
-    var key = S.diff + ':' + w;
+    var key = S.mode + ':' + S.diff + ':' + w;
     if (chipCache[key]) return chipCache[key];
     var count = {}, order = [];
-    makeWave(w, S.diff).forEach(function (s) {
+    makeWave(w, S.diff, S.mode).forEach(function (s) {
       if (!count[s.t]) { count[s.t] = 0; order.push(s.t); }
       count[s.t]++;
     });
@@ -785,6 +817,8 @@
   if (!MAPS[mapKey]) mapKey = 'schlange';
   var diffKey = A.lsGet('arcade-td-diff', 'normal');
   if (!DIFFS[diffKey]) diffKey = 'normal';
+  var modeKey = A.lsGet('arcade-td-mode', 'kampagne');
+  if (!MODES[modeKey]) modeKey = 'kampagne';
   var speedMul = 1;
   var autoOn = false;
   var uid = 0;
@@ -799,15 +833,49 @@
   function newGame() {
     var path = buildPath(mapKey), Dd = DIFFS[diffKey];
     S = {
-      map: mapKey, path: path, diff: diffKey,
+      map: mapKey, path: path, diff: diffKey, mode: modeKey,
       gold: Dd.gold, lives: BASE_HP, wave: 0, waveTotal: 0, score: 0, kills: 0, bossKills: 0,
       towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [], fires: [],
       queue: [], clock: 0, running: false, autoWait: 0, introduced: {},
       selected: null, armed: 'arrow', shake: 0, baseFlash: 0, time: 0
     };
   }
-  // Highscore-Liste je Karte und Stufe (Normal behält die alten Listen)
-  function scoreKey(m, d) { return 'td-' + m + (d === 'normal' ? '' : '-' + d); }
+  // Highscore-Liste je Modus, Karte und Stufe (Endlos/Normal behält die alten Listen)
+  function scoreKey(m, d, mo) { return 'td-' + (mo === 'kampagne' ? 'k-' : '') + m + (d === 'normal' ? '' : '-' + d); }
+
+  /* Sterne der Kampagne je Karte und Stufe (3 = Basis hat mindestens 80 Leben übrig) */
+  function starsOf(m, d) { var o = A.lsGet('arcade-td-stars', {}); return (o && o[m + ':' + d]) || 0; }
+  function setStars(m, d, n) {
+    var o = A.lsGet('arcade-td-stars', {}) || {};
+    if ((o[m + ':' + d] || 0) < n) { o[m + ':' + d] = n; A.lsSet('arcade-td-stars', o); }
+  }
+  function starText(n) { return '★★★'.slice(0, n) + '☆☆☆'.slice(0, 3 - n); }
+
+  /* Spielstand: wird vor und nach jeder Welle gespeichert (nur zwischen den Wellen,
+     damit er immer zusammenpasst) und beim Neustart, Sieg oder Verlust gelöscht. */
+  var SAVE_KEY = 'arcade-td-save';
+  function saveGame() {
+    if (!S) return;
+    A.lsSet(SAVE_KEY, {
+      v: 1, mode: S.mode, map: S.map, seed: S.map === 'zufall' ? MAPS.zufall.seed : null, diff: S.diff,
+      gold: S.gold, lives: S.lives, wave: S.wave, score: S.score, kills: S.kills, bossKills: S.bossKills,
+      introduced: S.introduced,
+      towers: S.towers.map(function (t) {
+        return { x: t.x, y: t.y, type: t.type, lv: t.lv, mode: t.mode, spent: t.spent, dmgDone: Math.round(t.dmgDone || 0), kills: t.kills || 0 };
+      })
+    });
+  }
+  function loadSave() {
+    var v = A.lsGet(SAVE_KEY, null);
+    if (!v || v.v !== 1 || !MAPS[v.map] || !DIFFS[v.diff] || !MODES[v.mode] || !Array.isArray(v.towers)) return null;
+    if (v.map === 'zufall' && !(typeof v.seed === 'number' && v.seed >= 0 && v.seed < SEED_MAX)) return null;
+    return v;
+  }
+  function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* egal */ } }
+  function saveLabel(v) {
+    return 'Welle ' + (v.wave + 1) + (v.mode === 'kampagne' ? '/' + DIFFS[v.diff].rounds : '') + ' · ' +
+      (v.map === 'zufall' ? 'Zufall' : MAPS[v.map].name) + ' · ' + DIFFS[v.diff].name + ' · ' + MODES[v.mode].name;
+  }
 
   /* Bauregeln. Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem
      anderen Turm, nicht auf einem Hindernis oder im Wasser. Hügel sind Flächen nur für Hügel-Truppen
@@ -959,6 +1027,8 @@
     if (!t) return;
     var cost = upgradeCost(t);
     if (!cost) return;
+    var gate = lvGate(t);
+    if (S.wave < gate) { popText(t.x, t.y - 0.3, 'Ab Welle ' + gate, '#ff5d73'); snd('tdNo'); return; }
     if (S.gold < cost) { popText(t.x, t.y - 0.3, 'Zu wenig Gold', '#ff5d73'); snd('tdNo'); return; }
     S.gold -= cost;
     t.spent += cost;
@@ -1012,8 +1082,9 @@
 
   function startWave() {
     if (state !== 'playing' || S.running) return;
+    saveGame();
     S.wave++;
-    S.queue = makeWave(S.wave, S.diff);
+    S.queue = makeWave(S.wave, S.diff, S.mode);
     S.waveTotal = S.queue.length;
     S.clock = 0;
     S.running = true;
@@ -1024,6 +1095,7 @@
 
   function endWave() {
     S.running = false;
+    if (S.mode === 'kampagne' && S.wave >= DIFFS[S.diff].rounds) { win(); return; }
     var bonus = 20 + 4 * S.wave;
     S.gold += bonus;
     S.score += 25 * S.wave;
@@ -1031,12 +1103,13 @@
     popText(N / 2, N / 2 + 0.2, '+' + bonus + ' Gold', '#ffb84d');
     snd('tdWaveDone');
     if (autoOn) S.autoWait = 2.5;
+    saveGame();
   }
 
   // opts: { d, path } um Brut oder Verstärkung mitten auf dem Weg erscheinen zu lassen
   function spawnEnemy(type, opts) {
     var def = ENEMIES[type], w = Math.max(1, S.wave), Dd = DIFFS[S.diff];
-    var hp = Math.round(def.hp * Math.pow(Dd.hp, w - 1));
+    var hp = Math.round(def.hp * hpMul(w, S.diff, S.mode));
     var e = {
       type: type, hp: hp, max: hp, speed: def.speed * SPEED_MUL * Dd.speed * (0.95 + Math.random() * 0.1),
       d: 0, x: 0, y: 0, a: 0, r: def.r,
@@ -1044,13 +1117,13 @@
       leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10,
       fly: def.fly, ghost: def.ghost, armor: def.armor, heal: def.heal, icy: def.icy, split: def.split || 0,
       shield: def.shield ? Math.round(hp * def.shieldPct) : 0, shieldMax: def.shield ? Math.round(hp * def.shieldPct) : 0,
-      seen: false, healT: 1 + Math.random(), summonT: 6, immT: 0,
+      seen: false, healT: 1 + Math.random(), summonT: 6, immT: 0, phase: 0,
       path: S.path
     };
     if (opts) { e.d = opts.d; e.path = opts.path || e.path; }
     posAt(e.path, e.d, e);
     S.enemies.push(e);
-    if (type === 'boss') snd('tdBoss');
+    if (type === 'boss' || type === 'titan') snd('tdBoss');
     // neuer Gegner mit Fähigkeit: einmal pro Runde kurz erklären
     if (INTRO[type] && !S.introduced[type]) {
       S.introduced[type] = true;
@@ -1087,10 +1160,10 @@
     S.gold += e.gold;
     S.score += e.pts;
     S.kills++;
-    if (e.type === 'boss') {
+    if (e.type === 'boss' || e.type === 'titan') {
       S.bossKills++;
       S.shake = 1;
-      puff(e.x, e.y, ENEMIES.boss.color, 40, 3.5);
+      puff(e.x, e.y, ENEMIES[e.type].color, e.type === 'titan' ? 80 : 40, 3.5);
       snd('tdBossDie');
     } else {
       puff(e.x, e.y, ENEMIES[e.type].color, 8, 1.8);
@@ -1105,8 +1178,8 @@
 
   function leak(e) {
     e.dead = true;
-    // Schaden an der Basis = Leben, das der Gegner noch hat
-    var dmg = Math.max(1, Math.ceil(e.hp));
+    // Schaden an der Basis = Leben, das der Gegner noch hat; der Titan zerstört sie ganz
+    var dmg = e.type === 'titan' ? S.lives : Math.max(1, Math.ceil(e.hp));
     S.lives = Math.max(0, S.lives - dmg);
     S.shake = 0.5;
     S.baseFlash = 0.5;
@@ -1114,6 +1187,25 @@
     popText(b.c + 0.5, b.r + 0.1, '−' + dmg, '#ff5d73');
     snd('tdLeak');
     if (S.lives <= 0) finish();
+  }
+
+  /* Titan-Phasen: bei 2/3 Leben ein Schild (25 % seines Lebens), bei 1/3 ein Trupp Verstärkung */
+  function titanPhase(e) {
+    if (e.phase < 1 && e.hp <= e.max * 0.66) {
+      e.phase = 1;
+      e.shield = e.shieldMax = Math.round(e.max * 0.25);
+      popText(e.x, e.y - 0.6, 'Schild!', '#8fc8ff');
+      pulse(e.x, e.y, 1.4, 0.7, '#8fc8ff', false);
+    }
+    if (e.phase < 2 && e.hp <= e.max * 0.33) {
+      e.phase = 2;
+      var Dd = DIFFS[S.diff];
+      var pool = ['bug', 'runner', 'guard', 'tank', 'healer'].filter(function (t) { return Dd.unlock[t] !== undefined && S.wave >= Dd.unlock[t]; });
+      for (var k = 0; k < 8; k++) spawnEnemy(pool[k % pool.length], { d: Math.max(0, e.d - 0.5 - k * 0.35), path: e.path });
+      popText(e.x, e.y - 0.6, 'Verstärkung!', '#ff8a3d');
+      pulse(e.x, e.y, 1.6, 0.7, ENEMIES.titan.color, false);
+      S.shake = 0.6;
+    }
   }
 
   /* ---------- Schritt der Spiellogik ---------- */
@@ -1196,7 +1288,7 @@
       if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'eisfest', '#bfe9ff'); e.immT = 1.2; }
       return;
     }
-    var f = slow * (e.type === 'boss' ? 0.5 : 1);
+    var f = slow * (e.type === 'boss' || e.type === 'titan' ? 0.5 : 1);
     if (f >= e.slowF || e.slowT <= 0) { e.slowF = f; e.slowT = time; }
   }
   // Durchschuss: nächster Gegner hinter dem getroffenen, den der Turm angreifen darf
@@ -1288,7 +1380,8 @@
         if (healed) pulse(e.x, e.y, 1.7, 0.5, ENEMIES.healer.color, false);
       }
       // Koloss ruft auf höheren Stufen alle 6 s zwei Krabbler herbei
-      if (summon && e.type === 'boss' && (e.summonT -= dt) <= 0) {
+      if (e.type === 'titan') titanPhase(e);
+      if (summon && (e.type === 'boss' || e.type === 'titan') && (e.summonT -= dt) <= 0) {
         e.summonT = 6;
         spawnEnemy('bug', { d: Math.max(0, e.d - 0.4), path: e.path });
         spawnEnemy('bug', { d: Math.max(0, e.d - 0.8), path: e.path });
@@ -1547,6 +1640,25 @@
       g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 0.03;
       g.beginPath(); g.moveTo(-r * 0.6, -r * 0.2); g.lineTo(-r * 0.15, r * 0.1); g.lineTo(-r * 0.3, r * 0.55); g.stroke();
       g.beginPath(); g.moveTo(r * 0.05, -r * 0.7); g.lineTo(r * 0.2, -r * 0.3); g.stroke();
+    } else if (shape === 'titan') {
+      // Titan: schwerer Panzerleib mit Hörnern und glühenden Rissen
+      var glow = 0.5 + 0.5 * Math.sin(now / 300);
+      g.fillStyle = edge;
+      for (k = -1; k <= 1; k += 2) {
+        g.beginPath(); g.moveTo(r * 0.35, k * r * 0.55); g.quadraticCurveTo(r * 1.1, k * r * 1.05, r * 1.25, k * r * 0.55);
+        g.lineTo(r * 0.6, k * r * 0.35); g.closePath(); g.fill();
+      }
+      g.fillStyle = col;
+      g.beginPath();
+      for (k = 0; k < 10; k++) {
+        var ta = k / 10 * TAU, tr = r * (k % 2 ? 0.9 : 1.02);
+        if (k === 0) g.moveTo(Math.cos(ta) * tr, Math.sin(ta) * tr); else g.lineTo(Math.cos(ta) * tr, Math.sin(ta) * tr);
+      }
+      g.closePath(); g.fill(); g.stroke();
+      g.strokeStyle = 'hsl(40,100%,' + (55 + 20 * glow) + '%)'; g.lineWidth = 0.04;
+      g.beginPath(); g.moveTo(-r * 0.7, -r * 0.3); g.lineTo(-r * 0.25, -r * 0.05); g.lineTo(-r * 0.4, r * 0.4); g.stroke();
+      g.beginPath(); g.moveTo(-r * 0.1, r * 0.75); g.lineTo(r * 0.05, r * 0.35); g.stroke();
+      g.beginPath(); g.moveTo(-r * 0.2, -r * 0.8); g.lineTo(0, -r * 0.45); g.stroke();
     } else {
       // Koloss: großer Körper mit rotierenden Zacken und glühendem Kern
       var pulse = 0.5 + 0.5 * Math.sin(now / 240);
@@ -1579,11 +1691,11 @@
     }
 
     // Augen: immer gleich gebaut, schauen nach vorn (Laufrichtung)
-    var er = Math.max(0.045, r * 0.24), ex = r * (shape === 'dart' ? 0.55 : shape === 'boss' ? 0.55 : 0.42), ey = r * 0.36;
+    var er = Math.max(0.045, r * 0.24), ex = r * (shape === 'dart' ? 0.55 : shape === 'boss' || shape === 'titan' ? 0.55 : 0.42), ey = r * 0.36;
     g.fillStyle = '#ffffff';
     circ(g, ex, -ey, er); g.fill();
     circ(g, ex, ey, er); g.fill();
-    g.fillStyle = shape === 'boss' ? '#ff3df0' : '#10182a';
+    g.fillStyle = shape === 'boss' ? '#ff3df0' : shape === 'titan' ? '#ff3b1f' : '#10182a';
     circ(g, ex + er * 0.35, -ey, er * 0.5); g.fill();
     circ(g, ex + er * 0.35, ey, er * 0.5); g.fill();
     g.restore();
@@ -2028,6 +2140,27 @@
     }
     g.globalAlpha = 1;
 
+    // Titan: großer Lebensbalken oben
+    for (i = 0; i < S.enemies.length; i++) {
+      var ti = S.enemies[i];
+      if (ti.type !== 'titan' || ti.dead) continue;
+      var bw2 = cv.width * 0.7, bx2 = (cv.width - bw2) / 2, bh2 = Math.max(8, k * 0.28), by2 = cv.height - k * 0.3 - bh2;
+      g.fillStyle = 'rgba(0,0,0,0.65)';
+      g.fillRect(bx2 - 3, by2 - 3, bw2 + 6, bh2 + 6);
+      g.fillStyle = '#ff8a3d';
+      g.fillRect(bx2, by2, bw2 * Math.max(0, ti.hp / ti.max), bh2);
+      if (ti.shield > 0) { g.fillStyle = 'rgba(143,200,255,0.85)'; g.fillRect(bx2, by2, bw2 * Math.min(1, ti.shield / ti.max), bh2 * 0.45); }
+      g.fillStyle = 'rgba(255,255,255,0.5)';
+      g.fillRect(bx2 + bw2 * 0.33, by2, 2, bh2); g.fillRect(bx2 + bw2 * 0.66, by2, 2, bh2);
+      g.font = '800 ' + Math.round(k * 0.3) + 'px ' + C.font;
+      g.lineWidth = Math.max(2, k * 0.08);
+      g.strokeStyle = C.bg; g.fillStyle = '#ffffff';
+      var tl = 'TITAN · ' + Math.ceil(Math.max(0, ti.hp)) + (ti.shield > 0 ? ' + Schild ' + Math.ceil(ti.shield) : '');
+      g.strokeText(tl, cv.width / 2, by2 - k * 0.28);
+      g.fillText(tl, cv.width / 2, by2 - k * 0.28);
+      break;
+    }
+
     // Gegner-Info: beim Überfahren mit der Maus oder nach Antippen
     if (inspect && (inspect.dead || S.enemies.indexOf(inspect) < 0)) inspect = null;
     var tipE = (peek && state === 'playing' && enemyAt(peek.x, peek.y)) || inspect;
@@ -2089,7 +2222,13 @@
 
   A.addStyle(
     '#game-td{gap:12px}' +
-    '#game-td.playing .top,#game-td.playing #tdMaps,#game-td.playing #tdDiff{display:none}' +
+    '#game-td.playing .top,#game-td.playing #tdMaps,#game-td.playing #tdRun,#game-td.playing #tdDiff{display:none}' +
+    '.modes.c2{grid-template-columns:1fr 1fr}' +
+    '#tdRun .mode span{min-height:38px;font-size:.875rem}' +
+    '#tdDiff .mode span{flex-direction:column;gap:0;line-height:1.15}' +
+    '#tdDiff .mode span small{display:block;font:600 .625rem var(--font-mono);opacity:.75}' +
+    '#tdResume{background:var(--food);color:#1a1206}' +
+    '.td-stars{color:var(--food);letter-spacing:.1em}' +
     '.modes.c4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
     '#tdDiff .mode span{min-height:38px;font-size:.875rem}' +
     /* Karten: jede Gruppe hat ihren eigenen Kasten mit Überschrift */
@@ -2172,8 +2311,8 @@
        Status, Welle, Bauen, gewählter Turm */
     '.app.wide-td{max-width:1180px}' +
     '@media (min-width:900px){' +
-      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board diff" "board hud" "board wave" "board dock" "board sel" "name .";column-gap:24px;align-items:start}' +
-      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdDiff{grid-area:diff}#tdHud{grid-area:hud}#tdWaveBox{grid-area:wave}#tdDock{grid-area:dock}#tdSel{grid-area:sel}' +
+      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board run" "board diff" "board hud" "board wave" "board dock" "board sel" "name .";column-gap:24px;align-items:start}' +
+      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdRun{grid-area:run}#tdDiff{grid-area:diff}#tdHud{grid-area:hud}#tdWaveBox{grid-area:wave}#tdDock{grid-area:dock}#tdSel{grid-area:sel}' +
       '#tdWrap{grid-area:board;width:100%;max-width:calc(100vh - 120px);justify-self:center}' +
       '#tdMapName{grid-area:name}' +
       '#game-td.playing{grid-template-rows:auto auto auto 1fr auto;grid-template-areas:"board hud" "board wave" "board dock" "board sel" "name ."}' +
@@ -2183,6 +2322,7 @@
   var HTML =
     '<header class="top"><h1>Tower Defense</h1><p class="sub">Turm wählen, aufs Feld ziehen, loslassen</p></header>' +
     '<fieldset class="modes" id="tdMaps"><legend class="sr">Karte</legend></fieldset>' +
+    '<fieldset class="modes c2" id="tdRun"><legend class="sr">Modus</legend></fieldset>' +
     '<fieldset class="modes c4" id="tdDiff"><legend class="sr">Schwierigkeit</legend></fieldset>' +
     '<section class="td-hud" id="tdHud" aria-label="Spielstand">' +
       '<div class="td-base"><span class="td-lbl">Basis</span>' +
@@ -2198,6 +2338,7 @@
     '<div class="board-wrap" id="tdWrap">' +
       '<canvas class="cv" id="tdCv" role="img" aria-label="Spielfeld mit 14 mal 14 Feldern"></canvas>' +
       '<div class="overlay" id="tdOv"><p class="ov-title" id="tdOvTitle">Bereit?</p><p class="ov-text" id="tdOvText"></p>' +
+      '<button class="btn" id="tdResume" type="button" hidden></button>' +
       '<button class="btn" id="tdOvBtn" type="button">Spiel starten</button>' +
       '<div class="td-code" id="tdCode" hidden>' +
       '<button class="hs-btn" id="tdReroll" type="button" aria-label="Neue Zufallskarte" title="Neue Zufallskarte">🎲</button>' +
@@ -2284,7 +2425,7 @@
 
   function refreshUI() {
     if (!S) return;
-    setText('wave', D.wave, S.wave);
+    setText('wave', D.wave, S.mode === 'kampagne' ? S.wave + '/' + DIFFS[S.diff].rounds : String(S.wave));
     setHTML('lives', D.lives, Math.ceil(S.lives) + '<small> / ' + BASE_HP + '</small>');
     setText('gold', D.gold, S.gold);
     setText('score', D.score, S.score);
@@ -2317,8 +2458,9 @@
       for (var p = 0; p < def.lv.length; p++) pips += '<i' + (p <= t.lv ? ' class="on"' : '') + '></i>';
       setHTML('ih', D.ih, esc(def.name) + '<span class="td-pips" title="Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + '">' + pips + '</span>');
       setHTML('ip', D.ip, towerPanel(t));
-      setText('upTxt', D.up, uc ? '▲ Verbessern · ' + uc + ' Gold' : 'Höchste Stufe erreicht');
-      var upOff = !uc || S.gold < uc;
+      var gate = uc ? lvGate(t) : 0, locked = S.wave < gate;
+      setText('upTxt', D.up, !uc ? 'Höchste Stufe erreicht' : locked ? '🔒 Stufe ' + (t.lv + 2) + ' ab Welle ' + gate : '▲ Verbessern · ' + uc + ' Gold');
+      var upOff = !uc || locked || S.gold < uc;
       if (cache.upOff !== upOff) { cache.upOff = upOff; D.up.disabled = upOff; }
       setText('sellTxt', D.sell, 'Verkaufen · +' + refundOf(t));
       setText('modeTxt', D.mode, 'Ziel: ' + TARGET_LABEL[t.mode]);
@@ -2335,6 +2477,7 @@
     if (state !== 'playing') { label = '▶ Welle ' + (S.wave + 1) + ' starten'; dis = true; }
     else if (S.running) { label = 'Welle ' + S.wave + ' läuft …'; dis = true; }
     else label = '▶ Welle ' + (S.wave + 1) + ' starten';
+    if (!S.running && S.mode === 'kampagne' && S.wave + 1 === DIFFS[S.diff].rounds && state === 'playing') label = '▶ Endkampf starten';
     if (S.running) nextTxt = '<span>Noch ' + left + ' Gegner</span>';
     else nextTxt = '<span>Als Nächstes:</span>' + waveChips(S.wave + 1);
     setText('waveBtn', D.waveBtn, label);
@@ -2366,6 +2509,9 @@
     D.quit.hidden = state !== 'paused';
     D.reroll.hidden = !rnd;
     D.code.hidden = !rnd;
+    var sv = state === 'ready' || state === 'over' ? loadSave() : null;
+    D.resume.hidden = !sv;
+    if (sv) D.resume.textContent = '▶ Weiterspielen: ' + saveLabel(sv);
     D.ov.hidden = false;
   }
 
@@ -2398,11 +2544,11 @@
 
   function setLocked(lock) {
     D.root.classList.toggle('playing', lock);
-    var inputs = D.root.querySelectorAll('#tdMaps input, #tdDiff input');
+    var inputs = D.root.querySelectorAll('#tdMaps input, #tdRun input, #tdDiff input');
     for (var i = 0; i < inputs.length; i++) inputs[i].disabled = lock;
   }
 
-  function bestScore() { return A.scores.best(scoreKey(mapKey, diffKey)); }
+  function bestScore() { return A.scores.best(scoreKey(mapKey, diffKey, modeKey)); }
 
   function toReady(reroll) {
     state = 'ready';
@@ -2413,12 +2559,18 @@
       ? '„' + S.path.name + '“. Neue Karte mit 🎲 oder per Code laden.'
       : MAPS[mapKey].text;
     var Dd = DIFFS[diffKey];
-    showOv('Bereit?', intro + ' Stufe ' + Dd.name + '. ' + Dd.text + ' Die Basis hat ' + BASE_HP + ' Leben, jeder durchgekommene Gegner zieht sein restliches Leben ab.' + ' Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
+    var modeTxt = modeKey === 'kampagne'
+      ? ' Kampagne: ' + Dd.rounds + ' Wellen, am Ende kommt der Titan. Sterne bisher: ' + starText(starsOf(mapKey, diffKey)) + '.'
+      : ' Endlos: Die Wellen hören nie auf.';
+    showOv('Bereit?', intro + ' Stufe ' + Dd.name + '. ' + Dd.text + modeTxt + ' Die Basis hat ' + BASE_HP + ' Leben, jeder durchgekommene Gegner zieht sein restliches Leben ab. Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
     setLocked(false);
     cache = {};
   }
   function start() {
+    var old = loadSave();
+    if (old && !confirm('Gespeichertes Spiel (' + saveLabel(old) + ') wird gelöscht. Neues Spiel starten?')) return;
+    clearSave();
     newGame();
     state = 'playing';
     D.ov.hidden = true;
@@ -2448,8 +2600,9 @@
     state = 'over';
     var done = S.running ? S.wave - 1 : S.wave;
     var text = 'Welle ' + S.wave + ' erreicht, ' + S.score + ' Punkte.';
-    if (A.scores.qualifies(scoreKey(mapKey, S.diff), S.score)) {
-      A.scores.add(scoreKey(mapKey, S.diff), A.playerName(), S.score);
+    clearSave();
+    if (A.scores.qualifies(scoreKey(S.map, S.diff, S.mode), S.score)) {
+      A.scores.add(scoreKey(S.map, S.diff, S.mode), A.playerName(), S.score);
       text += ' Neuer Highscore für ' + A.playerName() + '!';
     }
     var coins = Math.round((Math.max(0, done) + 5 * S.bossKills) * DIFFS[S.diff].coins);
@@ -2462,6 +2615,83 @@
     D.pause.disabled = true;
     D.pause.textContent = 'Pause';
     setLocked(false);
+  }
+
+  // Kampagne gewonnen: Sterne nach Basis-Leben, Bonuspunkte und Münzen
+  function win() {
+    if (state === 'over') return;
+    state = 'over';
+    clearSave();
+    var Dd = DIFFS[S.diff];
+    var stars = S.lives >= 80 ? 3 : S.lives >= 40 ? 2 : 1;
+    setStars(S.map, S.diff, stars);
+    S.score += Math.ceil(S.lives) * 50 + stars * 500;
+    var text = 'Alle ' + Dd.rounds + ' Wellen und der Titan geschafft! Basis: ' + Math.ceil(S.lives) + ' Leben übrig, ' + S.score + ' Punkte.';
+    if (A.scores.qualifies(scoreKey(S.map, S.diff, S.mode), S.score)) {
+      A.scores.add(scoreKey(S.map, S.diff, S.mode), A.playerName(), S.score);
+      text += ' Neuer Highscore für ' + A.playerName() + '!';
+    }
+    var coins = Math.round((S.wave + 5 * S.bossKills + 25 * stars) * Dd.coins);
+    if (coins > 0) { A.addCoins(coins); text += ' +' + coins + ' Münzen.'; }
+    showOv('Gewonnen! ' + starText(stars), text, 'Nochmal');
+    snd('tdBossDie');
+    D.pause.disabled = true;
+    D.pause.textContent = 'Pause';
+    setLocked(false);
+  }
+
+  // gespeichertes Spiel laden: Karte, Stufe und Modus übernehmen, Türme wieder aufstellen
+  function resume() {
+    var v = loadSave();
+    if (!v) return;
+    modeKey = v.mode; diffKey = v.diff; mapKey = v.map;
+    if (v.map === 'zufall') setRandomSeed(v.seed);
+    A.lsSet('arcade-td-mode', modeKey); A.lsSet('arcade-td-diff', diffKey); A.lsSet('arcade-td-map', mapKey);
+    syncChoices();
+    newGame();
+    S.gold = +v.gold || 0; S.lives = Math.min(BASE_HP, +v.lives || BASE_HP); S.wave = +v.wave || 0;
+    S.score = +v.score || 0; S.kills = +v.kills || 0; S.bossKills = +v.bossKills || 0;
+    S.introduced = v.introduced && typeof v.introduced === 'object' ? v.introduced : {};
+    v.towers.forEach(function (o) {
+      var def = TOWERS[o.type];
+      if (!def || typeof o.x !== 'number' || typeof o.y !== 'number') return;
+      var lv = Math.max(0, Math.min(def.lv.length - 1, o.lv | 0));
+      S.towers.push({ id: ++uid, x: o.x, y: o.y, type: o.type, lv: lv, cd: 0.25, mode: TARGETS.indexOf(o.mode) >= 0 ? o.mode : 'first',
+        ang: -Math.PI / 2, spent: +o.spent || def.cost, age: 99, recoil: 0, dmgDone: +o.dmgDone || 0, kills: +o.kills || 0 });
+    });
+    S.armed = null;
+    renderMapName();
+    state = 'playing';
+    D.ov.hidden = true;
+    setLocked(true);
+    window.scrollTo(0, 0);
+    D.pause.disabled = false;
+    D.pause.textContent = 'Pause';
+    acc = 0;
+    cache = {};
+  }
+
+  // Auswahlknöpfe (Karte, Modus, Stufe) an die aktuellen Werte anpassen
+  function syncChoices() {
+    var list = D.root.querySelectorAll('#tdMaps input, #tdRun input, #tdDiff input');
+    for (var i = 0; i < list.length; i++) {
+      var inp = list[i];
+      inp.checked = inp.name === 'td-map' ? inp.value === mapKey : inp.name === 'td-run' ? inp.value === modeKey : inp.value === diffKey;
+    }
+    labelDiffs();
+  }
+  // in der Kampagne steht unter jeder Stufe die Rundenzahl
+  function labelDiffs() {
+    var spans = D.diff.querySelectorAll('.mode span');
+    for (var i = 0; i < spans.length; i++) {
+      var Dd = DIFFS[DIFF_KEYS[i]];
+      spans[i].textContent = Dd.name;
+      if (modeKey === 'kampagne') {
+        var sm = document.createElement('small');
+        sm.textContent = Dd.rounds + ' Wellen';
+        spans[i].appendChild(sm);
+      }
+    }
   }
 
   function pauseForPanel() { if (state === 'playing') togglePause(); }
@@ -2542,6 +2772,27 @@
       if (state === 'ready' || state === 'over') toReady(false);
     });
 
+    labelDiffs();
+
+    // Moduswahl: Kampagne oder Endlos
+    D.run = q('tdRun');
+    MODE_KEYS.forEach(function (k) {
+      var label = document.createElement('label');
+      label.className = 'mode';
+      label.innerHTML = '<input type="radio" name="td-run"><span></span>';
+      label.querySelector('input').value = k;
+      label.querySelector('input').checked = k === modeKey;
+      label.querySelector('span').textContent = MODES[k].name;
+      D.run.appendChild(label);
+    });
+    D.run.addEventListener('change', function (e) {
+      if (!e.target.checked) return;
+      modeKey = e.target.value;
+      A.lsSet('arcade-td-mode', modeKey);
+      labelDiffs();
+      if (state === 'ready' || state === 'over') toReady(false);
+    });
+
     // Kartenwahl
     MAP_KEYS.forEach(function (k) {
       var label = document.createElement('label');
@@ -2591,6 +2842,8 @@
     });
 
     D.waveBtn.addEventListener('click', startWave);
+    D.resume = q('tdResume');
+    D.resume.addEventListener('click', resume);
     D.ovBtn.addEventListener('click', function () {
       if (state === 'paused') togglePause();
       else start();
@@ -2623,7 +2876,7 @@
     D.scores = q('tdScores');
     D.scores.addEventListener('click', function () {
       pauseForPanel();
-      A.showScores('Highscores · Tower Defense · ' + DIFFS[diffKey].name, MAP_KEYS.map(function (k) { return { label: MAPS[k].name, id: scoreKey(k, diffKey) }; }), scoreKey(mapKey, diffKey));
+      A.showScores('Highscores · Tower Defense · ' + MODES[modeKey].name + ' · ' + DIFFS[diffKey].name, MAP_KEYS.map(function (k) { return { label: MAPS[k].name, id: scoreKey(k, diffKey, modeKey) }; }), scoreKey(mapKey, diffKey, modeKey));
     });
 
     // nach einem Mausklick den Fokus vom Knopf nehmen, sonst löst die Leertaste ihn noch einmal aus
@@ -2753,7 +3006,7 @@
     icon: TD_ICON,
     record: function () {
       var top = 0;
-      MAP_KEYS.forEach(function (k) { DIFF_KEYS.forEach(function (d) { top = Math.max(top, A.scores.best(scoreKey(k, d))); }); });
+      MAP_KEYS.forEach(function (k) { DIFF_KEYS.forEach(function (d) { MODE_KEYS.forEach(function (mo) { top = Math.max(top, A.scores.best(scoreKey(k, d, mo))); }); }); });
       return top;
     },
     init: init,
