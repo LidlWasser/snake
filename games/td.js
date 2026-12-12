@@ -635,8 +635,12 @@
     golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', skills: ['armor'] },
     phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', skills: ['fly', 'ghost'] },
     boss:     { name: 'Koloss',    hp: 480, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] },
-    // Endboss der Kampagne: riesig und langsam, NICHT gepanzert – jeder Turm kann ihn treffen
-    titan:    { name: 'Titan',     hp: 2500, speed: 0.35, gold: 0,  pts: 3000, r: 0.62, color: '#ff8a3d', leak: 0,  cost: 0,   gap: 4,    shape: 'titan' }
+    // Endbosse der Kampagne, einer je Stufe: riesig und langsam, NIE gepanzert, fliegend oder
+    // dauerhaft getarnt – jeder Turm kann sie treffen. marks = Lebensgrenzen, an denen etwas passiert
+    brood:    { name: 'Brutmutter',    hp: 2000, speed: 0.38, gold: 0, pts: 2500, r: 0.6,  color: '#d9a441', leak: 0, cost: 0, gap: 4, shape: 'brood', final: true, marks: [0.25, 0.5, 0.75] },
+    titan:    { name: 'Lavatitan',     hp: 2500, speed: 0.35, gold: 0, pts: 3000, r: 0.62, color: '#ff8a3d', leak: 0, cost: 0, gap: 4, shape: 'titan', final: true, marks: [0.33, 0.66] },
+    giant:    { name: 'Frostriese',    hp: 2600, speed: 0.33, gold: 0, pts: 3500, r: 0.64, color: '#9fd8ff', leak: 0, cost: 0, gap: 4, shape: 'giant', final: true, marks: [0.5], skills: ['icy'] },
+    hydra:    { name: 'Schattenhydra', hp: 2400, speed: 0.3,  gold: 0, pts: 4000, r: 0.6,  color: '#6b46b8', leak: 0, cost: 0, gap: 4, shape: 'hydra', final: true, marks: [0.33, 0.66] }
   };
   // dunklere Umrissfarbe je Gegner
   (function () {
@@ -649,6 +653,7 @@
       SKILL_KEYS.forEach(function (s) { if (s !== 'split') ENEMIES[k][s] = sk.indexOf(s) >= 0; });
     });
   })();
+  function isBoss(t) { return t === 'boss' || !!ENEMIES[t].final; }
   function abilityText(t) {
     return ENEMIES[t].skills.map(function (s) { return SKILLS[s].name; }).join(', ');
   }
@@ -663,7 +668,10 @@
     guard: SKILLS.shield.text,
     golem: SKILLS.armor.text,
     phantom: 'fliegt und ist ein Geist',
-    titan: 'Endboss! Schild bei 2/3, Verstärkung bei 1/3'
+    brood: 'Endboss! Wirft bei 3/4, 1/2 und 1/4 Leben Brut ab',
+    titan: 'Endboss! Magmakruste bei 2/3, Verstärkung bei 1/3',
+    giant: 'Endboss! Friert alle 8 s Türme in seiner Nähe ein',
+    hydra: 'Endboss! Drei Köpfe, heilt sich ohne Beschuss, ruft am Ende Geister'
   };
 
   /* ---------- Schwierigkeitsstufen ----------
@@ -671,22 +679,22 @@
      jede höhere bringt eigene Gegner dazu. hp = Lebenszuwachs pro Welle. */
   var DIFFS = {
     leicht: {
-      name: 'Leicht', rounds: 30, final: 6, gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
+      name: 'Leicht', boss: 'brood', rounds: 30, final: 6, gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
       unlock: { bug: 1, runner: 2, swarm: 4, tank: 8 },
       text: 'Nur einfache Gegner und viel Gold. Münzen ×0,5.'
     },
     normal: {
-      name: 'Normal', rounds: 40, final: 9, gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
+      name: 'Normal', boss: 'titan', rounds: 40, final: 9, gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
       unlock: { bug: 1, runner: 2, swarm: 4, tank: 6, splitter: 7, flyer: 9, frostling: 11, healer: 12, guard: 13 },
       text: 'Dazu Brüter, Flieger, Frostlinge, Heiler und Schildträger.'
     },
     schwer: {
-      name: 'Schwer', rounds: 50, final: 12, gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
+      name: 'Schwer', boss: 'giant', rounds: 50, final: 12, gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
       unlock: { bug: 1, runner: 2, swarm: 3, tank: 5, splitter: 6, flyer: 7, frostling: 7, stealth: 8, healer: 9, golem: 11, guard: 12 },
       text: 'Dazu Geister (nur mit Thermalsicht zu sehen) und gepanzerte Golems, der Koloss ruft Verstärkung. Münzen ×1,5.'
     },
     albtraum: {
-      name: 'Albtraum', rounds: 60, final: 16, gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
+      name: 'Albtraum', boss: 'hydra', rounds: 60, final: 16, gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
       unlock: { bug: 1, runner: 1, swarm: 2, tank: 4, splitter: 4, flyer: 5, frostling: 5, stealth: 6, healer: 7, golem: 8, guard: 8, phantom: 12 },
       text: 'Alle Gegner, dazu Phantome (fliegende Geister). Münzen ×2.'
     }
@@ -740,11 +748,11 @@
     var budget = (6 + 2.2 * (w - 1)) * Dd.budget;
 
     if (mode === 'kampagne' && w === Dd.rounds) {
-      // letzte Welle: großes Gefolge, dann der Titan
+      // letzte Welle: großes Gefolge, dann der Endboss der Stufe
       var guards = ['bug', 'tank', 'golem', 'healer', 'guard', 'runner'].filter(open);
       var per = budget * 0.7 / guards.length;
       guards.forEach(function (t) { add(t, Math.max(2, Math.round(per / ENEMIES[t].cost)), ENEMIES[t].gap); });
-      add('titan', 1, 4);
+      add(Dd.boss, 1, 4);
     } else if (w % 10 === 0) {
       // Boss-Welle: Begleiter vorweg, dann der Koloss (später mehrere)
       var escort = ['bug', 'tank', 'golem', 'healer'].filter(open);
@@ -1111,7 +1119,8 @@
     if (opts) { e.d = opts.d; e.path = opts.path || e.path; }
     posAt(e.path, e.d, e);
     S.enemies.push(e);
-    if (type === 'boss' || type === 'titan') snd('tdBoss');
+    if (isBoss(type)) snd('tdBoss');
+    if (def.final) { e.heads = 3; e.frostT = 8; e.hurtT = 0; }
     // neuer Gegner mit Fähigkeit: einmal pro Runde kurz erklären
     if (INTRO[type] && !S.introduced[type]) {
       S.introduced[type] = true;
@@ -1124,6 +1133,7 @@
   // src = Turm, der den Schaden verursacht (für Gesamtschaden und Besiegte im Turm-Menü)
   function hit(e, dmg, blast, src) {
     if (e.dead) return;
+    e.hurtT = 0;
     // Schild schluckt zuerst jeden Schaden
     if (e.shield > 0) {
       var absorb = Math.min(e.shield, dmg);
@@ -1148,10 +1158,10 @@
     S.gold += e.gold;
     S.score += e.pts;
     S.kills++;
-    if (e.type === 'boss' || e.type === 'titan') {
+    if (isBoss(e.type)) {
       S.bossKills++;
       S.shake = 1;
-      puff(e.x, e.y, ENEMIES[e.type].color, e.type === 'titan' ? 80 : 40, 3.5);
+      puff(e.x, e.y, ENEMIES[e.type].color, ENEMIES[e.type].final ? 80 : 40, 3.5);
       snd('tdBossDie');
     } else {
       puff(e.x, e.y, ENEMIES[e.type].color, 8, 1.8);
@@ -1167,7 +1177,7 @@
   function leak(e) {
     e.dead = true;
     // Schaden an der Basis = Leben, das der Gegner noch hat; der Titan zerstört sie ganz
-    var dmg = e.type === 'titan' ? S.lives : Math.max(1, Math.ceil(e.hp));
+    var dmg = ENEMIES[e.type].final ? S.lives : Math.max(1, Math.ceil(e.hp));
     S.lives = Math.max(0, S.lives - dmg);
     S.shake = 0.5;
     S.baseFlash = 0.5;
@@ -1177,24 +1187,87 @@
     if (S.lives <= 0) finish();
   }
 
-  /* Titan-Phasen: bei 2/3 Leben ein Schild (25 % seines Lebens), bei 1/3 ein Trupp Verstärkung */
-  function titanPhase(e) {
-    if (e.phase < 1 && e.hp <= e.max * 0.66) {
-      e.phase = 1;
-      e.shield = e.shieldMax = Math.round(e.max * 0.25);
-      popText(e.x, e.y - 0.6, 'Schild!', '#8fc8ff');
-      pulse(e.x, e.y, 1.4, 0.7, '#8fc8ff', false);
-    }
-    if (e.phase < 2 && e.hp <= e.max * 0.33) {
-      e.phase = 2;
-      var Dd = DIFFS[S.diff];
-      var pool = ['bug', 'runner', 'guard', 'tank', 'healer'].filter(function (t) { return Dd.unlock[t] !== undefined && S.wave >= Dd.unlock[t]; });
-      for (var k = 0; k < 8; k++) spawnEnemy(pool[k % pool.length], { d: Math.max(0, e.d - 0.5 - k * 0.35), path: e.path });
-      popText(e.x, e.y - 0.6, 'Verstärkung!', '#ff8a3d');
-      pulse(e.x, e.y, 1.6, 0.7, ENEMIES.titan.color, false);
-      S.shake = 0.6;
+  // Gegner, die auf dieser Stufe schon vorkommen können
+  function openTypes(list) {
+    var Dd = DIFFS[S.diff];
+    var out = list.filter(function (t) { return Dd.unlock[t] !== undefined && S.wave >= Dd.unlock[t]; });
+    return out.length ? out : ['bug'];
+  }
+  function spawnBehind(e, types, n, step) {
+    for (var k = 0; k < n; k++) spawnEnemy(types[k % types.length], { d: Math.max(0, e.d - 0.5 - k * step), path: e.path });
+  }
+
+  /* Verhalten der Endbosse (jeden Schritt aufgerufen) */
+  function bossTick(e, dt) {
+    var f = e.hp / e.max, def = ENEMIES[e.type];
+    if (e.type === 'brood') {
+      // Brutmutter: bei 75 %, 50 % und 25 % platzt ein Eiersack
+      while (e.phase < 3 && f <= 0.75 - e.phase * 0.25) {
+        e.phase++;
+        spawnBehind(e, ['mite'], 10, 0.18);
+        spawnBehind(e, openTypes(['bug', 'runner']), 2, 0.4);
+        popText(e.x, e.y - 0.6, 'Brut!', def.color);
+        puff(e.x, e.y, '#f2e2b0', 16, 2);
+      }
+    } else if (e.type === 'titan') {
+      // Lavatitan: Magmakruste (Schild) bei 2/3, Verstärkung bei 1/3
+      if (e.phase < 1 && f <= 0.66) {
+        e.phase = 1;
+        e.shield = e.shieldMax = Math.round(e.max * 0.25);
+        popText(e.x, e.y - 0.6, 'Magmakruste!', '#ffb84d');
+        pulse(e.x, e.y, 1.4, 0.7, '#ff5a1f', false);
+      }
+      if (e.phase < 2 && f <= 0.33) {
+        e.phase = 2;
+        spawnBehind(e, openTypes(['bug', 'runner', 'guard', 'tank', 'healer']), 8, 0.35);
+        popText(e.x, e.y - 0.6, 'Verstärkung!', def.color);
+        pulse(e.x, e.y, 1.6, 0.7, def.color, false);
+        S.shake = 0.6;
+      }
+    } else if (e.type === 'giant') {
+      // Frostriese: alle 8 s friert er Türme in seiner Nähe für 2 s ein; bei 1/2 kommen Frostlinge
+      if ((e.frostT -= dt) <= 0) {
+        e.frostT = 8;
+        var hitN = 0;
+        for (var i = 0; i < S.towers.length; i++) {
+          var t = S.towers[i], dx = t.x - e.x, dy = t.y - e.y;
+          if (dx * dx + dy * dy <= GIANT_R * GIANT_R) { t.frozen = 2; hitN++; }
+        }
+        pulse(e.x, e.y, GIANT_R, 0.8, '#bfe9ff', true);
+        if (hitN) popText(e.x, e.y - 0.6, 'Eiswelle!', '#bfe9ff');
+        snd('tdFrost');
+      }
+      if (e.phase < 1 && f <= 0.5) {
+        e.phase = 1;
+        spawnBehind(e, openTypes(['frostling', 'runner']), 6, 0.35);
+        popText(e.x, e.y - 0.6, 'Verstärkung!', def.color);
+      }
+    } else if (e.type === 'hydra') {
+      // Schattenhydra: je verlorenem Drittel fällt ein Kopf ab (schneller); ohne Beschuss heilt
+      // sie sich, aber nur bis zum Rand des aktuellen Kopfes; beim letzten Kopf ruft sie Geister
+      var heads = Math.max(1, Math.min(3, Math.ceil(f * 3 - 1e-9)));
+      if (heads < e.heads) {
+        e.heads = heads;
+        e.speed *= 1.25;
+        popText(e.x, e.y - 0.6, 'Kopf ab!', '#b98cff');
+        puff(e.x, e.y, def.color, 20, 2.2);
+        S.shake = 0.5;
+        if (heads === 1) {
+          spawnBehind(e, openTypes(['phantom', 'stealth']), 8, 0.35);
+          popText(e.x, e.y - 0.95, 'Geister!', '#c4b5ff');
+        }
+      }
+      e.hurtT += dt;
+      if (e.hurtT > 3) {
+        var cap = e.max * e.heads / 3;
+        if (e.hp < cap) {
+          e.hp = Math.min(cap, e.hp + e.max * 0.015 * dt);
+          if (Math.random() < dt * 3) puff(e.x, e.y, '#7dff6a', 1, 0.8);
+        }
+      }
     }
   }
+  var GIANT_R = 2.6;   // Reichweite der Eiswelle des Frostriesen
 
   /* ---------- Schritt der Spiellogik ---------- */
 
@@ -1276,7 +1349,7 @@
       if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'eisfest', '#bfe9ff'); e.immT = 1.2; }
       return;
     }
-    var f = slow * (e.type === 'boss' || e.type === 'titan' ? 0.5 : 1);
+    var f = slow * (isBoss(e.type) ? 0.5 : 1);
     if (f >= e.slowF || e.slowT <= 0) { e.slowF = f; e.slowT = time; }
   }
   // Durchschuss: nächster Gegner hinter dem getroffenen, den der Turm angreifen darf
@@ -1368,8 +1441,8 @@
         if (healed) pulse(e.x, e.y, 1.7, 0.5, ENEMIES.healer.color, false);
       }
       // Koloss ruft auf höheren Stufen alle 6 s zwei Krabbler herbei
-      if (e.type === 'titan') titanPhase(e);
-      if (summon && (e.type === 'boss' || e.type === 'titan') && (e.summonT -= dt) <= 0) {
+      if (ENEMIES[e.type].final) bossTick(e, dt);
+      if (summon && e.type === 'boss' && (e.summonT -= dt) <= 0) {
         e.summonT = 6;
         spawnEnemy('bug', { d: Math.max(0, e.d - 0.4), path: e.path });
         spawnEnemy('bug', { d: Math.max(0, e.d - 0.8), path: e.path });
@@ -1382,6 +1455,7 @@
       t = S.towers[i];
       t.age += dt;
       if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 6);
+      if (t.frozen > 0) { t.frozen -= dt; continue; }   // vom Frostriesen eingefroren
       if (TOWERS[t.type].support) continue;
       t.cd -= dt;
       if (t.cd > 0) continue;
@@ -1628,6 +1702,58 @@
       g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 0.03;
       g.beginPath(); g.moveTo(-r * 0.6, -r * 0.2); g.lineTo(-r * 0.15, r * 0.1); g.lineTo(-r * 0.3, r * 0.55); g.stroke();
       g.beginPath(); g.moveTo(r * 0.05, -r * 0.7); g.lineTo(r * 0.2, -r * 0.3); g.stroke();
+    } else if (shape === 'brood') {
+      // Brutmutter: dicker Leib mit drei Eiersäcken hinten (platzen nacheinander), kleiner Kopf vorn
+      var throb = 0.04 * Math.sin(now / 200 + e.seed), wg = Math.sin(now / 120 + e.seed) * 0.06;
+      g.save(); g.lineWidth = 0.05;
+      for (var bl = -1; bl <= 1; bl += 2) for (k = -1; k <= 1; k++) {
+        g.beginPath(); g.moveTo(k * r * 0.4, bl * r * 0.5); g.lineTo(k * r * 0.4 + wg * bl, bl * (r + 0.12)); g.stroke();
+      }
+      g.restore();
+      for (k = 0; k < 3; k++) {
+        g.save(); g.globalAlpha = alpha * (k < 3 - (e.phase || 0) ? 1 : 0.2);
+        g.fillStyle = '#f2e2b0'; circ(g, -r * 0.85, (k - 1) * r * 0.55, r * (0.3 + throb)); g.fill(); g.stroke();
+        g.restore();
+      }
+      g.beginPath(); g.ellipse(-r * 0.1, 0, r * 0.85, r * 0.72, 0, 0, TAU); g.fill(); g.stroke();
+      g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 0.04;
+      for (k = -1; k <= 1; k++) { g.beginPath(); g.moveTo(-r * 0.1 + k * r * 0.3, -r * 0.6); g.quadraticCurveTo(-r * 0.25 + k * r * 0.3, 0, -r * 0.1 + k * r * 0.3, r * 0.6); g.stroke(); }
+      g.strokeStyle = edge; g.lineWidth = 0.045;
+      circ(g, r * 0.72, 0, r * 0.36); g.fill(); g.stroke();
+    } else if (shape === 'giant') {
+      // Frostriese: breite Schultern mit Eiszacken, Fäuste vorn, Kopf in der Mitte
+      g.beginPath(); g.ellipse(-r * 0.05, 0, r * 0.75, r * 1.0, 0, 0, TAU); g.fill(); g.stroke();
+      g.fillStyle = '#eef9ff';
+      for (var gl = -1; gl <= 1; gl += 2) for (k = 0; k < 3; k++) {
+        var spx = -r * 0.45 + k * r * 0.3, spy = gl * r * 0.72;
+        g.beginPath(); g.moveTo(spx - r * 0.11, spy); g.lineTo(spx - r * 0.02, spy + gl * r * 0.42); g.lineTo(spx + r * 0.11, spy); g.closePath(); g.fill(); g.stroke();
+      }
+      g.fillStyle = col;
+      circ(g, r * 0.6, -r * 0.72, r * 0.26); g.fill(); g.stroke();
+      circ(g, r * 0.6, r * 0.72, r * 0.26); g.fill(); g.stroke();
+      circ(g, r * 0.3, 0, r * 0.42); g.fill(); g.stroke();
+    } else if (shape === 'hydra') {
+      // Schattenhydra: dunkler Leib mit Schwanz, je Kopf ein schwankender Hals nach vorn
+      var sway = now / 260 + e.seed, nh = e.heads || 3;
+      var angs = nh === 3 ? [-0.65, 0, 0.65] : nh === 2 ? [-0.35, 0.35] : [0];
+      g.beginPath(); g.moveTo(-r * 0.55, -r * 0.25);
+      g.quadraticCurveTo(-r * 1.5, Math.sin(sway) * r * 0.5, -r * 1.35, r * 0.05);
+      g.quadraticCurveTo(-r * 1.15, r * 0.1, -r * 0.55, r * 0.25); g.closePath(); g.fill(); g.stroke();
+      g.beginPath(); g.ellipse(-r * 0.15, 0, r * 0.75, r * 0.65, 0, 0, TAU); g.fill(); g.stroke();
+      for (k = 0; k < angs.length; k++) {
+        var ha = angs[k] + Math.sin(sway * 1.3 + k * 1.7) * 0.15;
+        var hx = Math.cos(ha) * r * 1.05, hy = Math.sin(ha) * r * 1.05;
+        g.save(); g.lineCap = 'round';
+        g.strokeStyle = edge; g.lineWidth = r * 0.34;
+        g.beginPath(); g.moveTo(r * 0.2, hy * 0.25); g.quadraticCurveTo(r * 0.6, hy * 0.4, hx, hy); g.stroke();
+        g.strokeStyle = col; g.lineWidth = r * 0.24; g.stroke();
+        g.restore();
+        circ(g, hx, hy, r * 0.27); g.fill(); g.stroke();
+        g.fillStyle = '#7dff6a';
+        circ(g, hx + r * 0.1, hy - r * 0.1, r * 0.06); g.fill();
+        circ(g, hx + r * 0.1, hy + r * 0.1, r * 0.06); g.fill();
+        g.fillStyle = col;
+      }
     } else if (shape === 'titan') {
       // Titan: schwerer Panzerleib mit Hörnern und glühenden Rissen
       var glow = 0.5 + 0.5 * Math.sin(now / 300);
@@ -1678,15 +1804,28 @@
       g.restore();
     }
 
-    // Augen: immer gleich gebaut, schauen nach vorn (Laufrichtung)
-    var er = Math.max(0.045, r * 0.24), ex = r * (shape === 'dart' ? 0.55 : shape === 'boss' || shape === 'titan' ? 0.55 : 0.42), ey = r * 0.36;
-    g.fillStyle = '#ffffff';
-    circ(g, ex, -ey, er); g.fill();
-    circ(g, ex, ey, er); g.fill();
-    g.fillStyle = shape === 'boss' ? '#ff3df0' : shape === 'titan' ? '#ff3b1f' : '#10182a';
-    circ(g, ex + er * 0.35, -ey, er * 0.5); g.fill();
-    circ(g, ex + er * 0.35, ey, er * 0.5); g.fill();
+    // Augen: immer gleich gebaut, schauen nach vorn (Laufrichtung); die Hydra hat sie an den Köpfen
+    if (shape !== 'hydra') {
+      var er = Math.max(0.045, r * (shape === 'brood' ? 0.13 : shape === 'giant' ? 0.14 : 0.24));
+      var ex = r * (shape === 'dart' || shape === 'boss' || shape === 'titan' ? 0.55 : shape === 'brood' ? 0.82 : shape === 'giant' ? 0.5 : 0.42);
+      var ey = r * (shape === 'brood' ? 0.17 : shape === 'giant' ? 0.17 : 0.36);
+      g.fillStyle = '#ffffff';
+      circ(g, ex, -ey, er); g.fill();
+      circ(g, ex, ey, er); g.fill();
+      g.fillStyle = shape === 'boss' ? '#ff3df0' : shape === 'titan' ? '#ff3b1f' : shape === 'giant' ? '#1c6fff' : '#10182a';
+      circ(g, ex + er * 0.35, -ey, er * 0.5); g.fill();
+      circ(g, ex + er * 0.35, ey, er * 0.5); g.fill();
+    }
     g.restore();
+
+    // Frostriese: Warnring kurz vor der Eiswelle
+    if (e.type === 'giant' && e.frostT < 1.5) {
+      g.save();
+      g.globalAlpha = 0.3 + 0.5 * (1 - e.frostT / 1.5);
+      g.strokeStyle = '#bfe9ff'; g.lineWidth = 0.05; g.setLineDash([0.15, 0.12]);
+      circ(g, e.x, e.y, GIANT_R); g.stroke();
+      g.restore();
+    }
 
     // Geist: gestrichelter Umriss, solange niemand ihn sieht; erfasst ein lila Ring
     if (e.ghost) {
@@ -1701,11 +1840,11 @@
 
     if (e.shield > 0) {
       // Schild-Blase, wird mit dem Schild dünner
-      var sf = e.shield / e.shieldMax;
+      var sf = e.shield / e.shieldMax, lava = e.type === 'titan';
       g.save();
-      g.globalAlpha = 0.18 + 0.2 * sf; g.fillStyle = '#8fc8ff';
+      g.globalAlpha = 0.18 + 0.2 * sf; g.fillStyle = lava ? '#ff7a2f' : '#8fc8ff';
       circ(g, e.x, e.y - lift, r + 0.13); g.fill();
-      g.globalAlpha = 0.5 + 0.4 * sf; g.strokeStyle = '#cfe6ff'; g.lineWidth = 0.035;
+      g.globalAlpha = 0.5 + 0.4 * sf; g.strokeStyle = lava ? '#ffd28a' : '#cfe6ff'; g.lineWidth = 0.035;
       g.beginPath(); g.arc(e.x, e.y - lift, r + 0.13, -2.4 + now / 600, -2.4 + now / 600 + 4.2); g.stroke();
       g.restore();
     }
@@ -2041,6 +2180,18 @@
     for (i = 0; i < S.towers.length; i++) {
       var t = S.towers[i];
       drawTowerShape(g, t.type, t.lv, t.x, t.y, t.ang, now, t.recoil);
+      if (t.frozen > 0) {
+        // Eisschicht über dem Turm
+        g.save();
+        g.globalAlpha = Math.min(1, t.frozen * 2) * 0.75;
+        g.fillStyle = '#d6f1ff'; circ(g, t.x, t.y, 0.44); g.fill();
+        g.strokeStyle = '#ffffff'; g.lineWidth = 0.035;
+        for (var fz = 0; fz < 3; fz++) {
+          var fa = fz * Math.PI / 3;
+          g.beginPath(); g.moveTo(t.x - Math.cos(fa) * 0.26, t.y - Math.sin(fa) * 0.26); g.lineTo(t.x + Math.cos(fa) * 0.26, t.y + Math.sin(fa) * 0.26); g.stroke();
+        }
+        g.restore();
+      }
       if (!ownThermal(t) && scoutedBy(t)) {
         // kleines lila Auge oben rechts: sieht Geister dank Aufklärer
         g.fillStyle = '#10182a'; circ(g, t.x + 0.3, t.y - 0.3, 0.1); g.fill();
@@ -2128,22 +2279,23 @@
     }
     g.globalAlpha = 1;
 
-    // Titan: großer Lebensbalken oben
+    // Endboss: großer Lebensbalken unten
     for (i = 0; i < S.enemies.length; i++) {
       var ti = S.enemies[i];
-      if (ti.type !== 'titan' || ti.dead) continue;
+      var tdef = ENEMIES[ti.type];
+      if (!tdef.final || ti.dead) continue;
       var bw2 = cv.width * 0.7, bx2 = (cv.width - bw2) / 2, bh2 = Math.max(8, k * 0.28), by2 = cv.height - k * 0.3 - bh2;
       g.fillStyle = 'rgba(0,0,0,0.65)';
       g.fillRect(bx2 - 3, by2 - 3, bw2 + 6, bh2 + 6);
-      g.fillStyle = '#ff8a3d';
+      g.fillStyle = tdef.color;
       g.fillRect(bx2, by2, bw2 * Math.max(0, ti.hp / ti.max), bh2);
-      if (ti.shield > 0) { g.fillStyle = 'rgba(143,200,255,0.85)'; g.fillRect(bx2, by2, bw2 * Math.min(1, ti.shield / ti.max), bh2 * 0.45); }
+      if (ti.shield > 0) { g.fillStyle = ti.type === 'titan' ? 'rgba(255,210,138,0.9)' : 'rgba(143,200,255,0.85)'; g.fillRect(bx2, by2, bw2 * Math.min(1, ti.shield / ti.max), bh2 * 0.45); }
       g.fillStyle = 'rgba(255,255,255,0.5)';
-      g.fillRect(bx2 + bw2 * 0.33, by2, 2, bh2); g.fillRect(bx2 + bw2 * 0.66, by2, 2, bh2);
+      tdef.marks.forEach(function (m) { g.fillRect(bx2 + bw2 * m, by2, 2, bh2); });
       g.font = '800 ' + Math.round(k * 0.3) + 'px ' + C.font;
       g.lineWidth = Math.max(2, k * 0.08);
       g.strokeStyle = C.bg; g.fillStyle = '#ffffff';
-      var tl = 'TITAN · ' + Math.ceil(Math.max(0, ti.hp)) + (ti.shield > 0 ? ' + Schild ' + Math.ceil(ti.shield) : '');
+      var tl = tdef.name.toUpperCase() + ' · ' + Math.ceil(Math.max(0, ti.hp)) + (ti.shield > 0 ? (ti.type === 'titan' ? ' + Kruste ' : ' + Schild ') + Math.ceil(ti.shield) : '');
       g.strokeText(tl, cv.width / 2, by2 - k * 0.28);
       g.fillText(tl, cv.width / 2, by2 - k * 0.28);
       break;
@@ -2547,7 +2699,7 @@
       : MAPS[mapKey].text;
     var Dd = DIFFS[diffKey];
     var modeTxt = modeKey === 'kampagne'
-      ? ' Kampagne: ' + Dd.rounds + ' Wellen, am Ende kommt der Titan. Sterne bisher: ' + starText(starsOf(mapKey, diffKey)) + '.'
+      ? ' Kampagne: ' + Dd.rounds + ' Wellen, am Ende kommt ' + (Dd.boss === 'brood' || Dd.boss === 'hydra' ? 'die ' : 'der ') + ENEMIES[Dd.boss].name + '. Sterne bisher: ' + starText(starsOf(mapKey, diffKey)) + '.'
       : ' Endlos: Die Wellen hören nie auf.';
     showOv('Bereit?', intro + ' Stufe ' + Dd.name + '. ' + Dd.text + modeTxt + ' Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
@@ -2613,7 +2765,7 @@
     var stars = S.lives >= 80 ? 3 : S.lives >= 40 ? 2 : 1;
     setStars(S.map, S.diff, stars);
     S.score += Math.ceil(S.lives) * 50 + stars * 500;
-    var text = 'Alle ' + Dd.rounds + ' Wellen und der Titan geschafft! Basis: ' + Math.ceil(S.lives) + ' Leben übrig, ' + S.score + ' Punkte.';
+    var text = 'Alle ' + Dd.rounds + ' Wellen geschafft und ' + ENEMIES[Dd.boss].name + ' besiegt! Basis: ' + Math.ceil(S.lives) + ' Leben übrig, ' + S.score + ' Punkte.';
     if (A.scores.qualifies(scoreKey(S.map, S.diff, S.mode), S.score)) {
       A.scores.add(scoreKey(S.map, S.diff, S.mode), A.playerName(), S.score);
       text += ' Neuer Highscore für ' + A.playerName() + '!';
