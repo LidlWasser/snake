@@ -11,8 +11,7 @@
   var N = 14;                 // Spielfeld: N x N Felder
   var TAU = Math.PI * 2;
   var STEP = 1 / 60;
-  var START_GOLD = 200;
-  var START_LIVES = 20;
+  // Startgold und Leben hängen von der Schwierigkeitsstufe ab (DIFFS)
   var SELL_RATE = 0.7;        // so viel Gold gibt ein Verkauf zurück (frisch gebaut: alles)
 
   /* ---------- Karten ----------
@@ -511,7 +510,7 @@
       ]
     },
     cannon: {
-      name: 'Kanone', short: 'Kanone', color: '#ffb84d', cost: 100, info: 'Trifft mehrere Gegner auf einmal',
+      name: 'Kanone', short: 'Kanone', color: '#ffb84d', cost: 100, info: 'Explosion trifft mehrere Gegner, auch schussfeste; keine Flieger',
       lv: [
         { dmg: 24, rate: 1.5, range: 2.3, splash: 0.85 },
         { dmg: 42, rate: 1.4, range: 2.5, splash: 1.0, cost: 90 },
@@ -527,7 +526,7 @@
       ]
     },
     sniper: {
-      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, aber langsam. Nur auf Hügeln', hill: true,
+      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, deckt getarnte Gegner auf. Nur auf Hügeln', hill: true,
       lv: [
         { dmg: 55, rate: 2.0, range: 4.2 },
         { dmg: 100, rate: 1.8, range: 4.7, cost: 120 },
@@ -539,54 +538,161 @@
   var TARGETS = ['first', 'strong', 'weak'];
   var TARGET_LABEL = { first: 'Erster', strong: 'Stärkster', weak: 'Schwächster' };
 
+  /* ---------- Gegner ----------
+     Alle Gegner folgen demselben Bauplan (Körper mit Umriss, Augen in Laufrichtung, Lebensleiste)
+     und haben eine eigene Silhouette (shape). Fähigkeiten:
+       fly     fliegt auf direktem Weg zur Basis, Kanonen treffen ihn nicht
+       stealth getarnt: nur angreifbar, solange ein Scharfschütze ihn in Reichweite hat
+       proof   schussfest: nur Explosionen schaden ihm
+       armor   zieht von jedem Treffer etwas ab (mindestens 25 % kommen durch)
+       heal    heilt Gegner in der Nähe
+       split   zerfällt beim Tod in kleine Brut
+     cost = Bedrohung, mit der der Wellen-Generator rechnet. */
   var ENEMIES = {
-    bug: { name: 'Käfer', hp: 20, speed: 1.15, gold: 5, pts: 10, r: 0.27, color: '#ff5d73', leak: 1 },
-    runner: { name: 'Läufer', hp: 13, speed: 2.1, gold: 5, pts: 12, r: 0.22, color: '#ffb84d', leak: 1 },
-    tank: { name: 'Panzer', hp: 95, speed: 0.78, gold: 16, pts: 35, r: 0.36, color: '#7a5cff', leak: 2, armor: 2 },
-    swarm: { name: 'Schwarm', hp: 7, speed: 1.55, gold: 2, pts: 4, r: 0.17, color: '#46e36a', leak: 1 },
-    boss: { name: 'Boss', hp: 800, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, armor: 4 }
+    bug:      { name: 'Krabbler',  hp: 20,  speed: 1.15, gold: 5,   pts: 10,  r: 0.27, color: '#e8556b', leak: 1,  cost: 1,   gap: 0.6,  shape: 'round' },
+    runner:   { name: 'Flitzer',   hp: 13,  speed: 2.1,  gold: 5,   pts: 12,  r: 0.23, color: '#ffb84d', leak: 1,  cost: 1,   gap: 0.4,  shape: 'dart' },
+    swarm:    { name: 'Schwärmer', hp: 7,   speed: 1.55, gold: 2,   pts: 4,   r: 0.17, color: '#6fd35b', leak: 1,  cost: 0.4, gap: 0.22, shape: 'round' },
+    tank:     { name: 'Panzer',    hp: 95,  speed: 0.78, gold: 16,  pts: 35,  r: 0.36, color: '#7a6cf0', leak: 2,  cost: 5,   gap: 1.6,  shape: 'shell', armor: 2 },
+    splitter: { name: 'Brüter',    hp: 45,  speed: 0.95, gold: 9,   pts: 20,  r: 0.32, color: '#b96ee0', leak: 1,  cost: 3,   gap: 1.1,  shape: 'sac', split: 3 },
+    mite:     { name: 'Brut',      hp: 6,   speed: 1.5,  gold: 1,   pts: 3,   r: 0.15, color: '#d89cf2', leak: 1,  cost: 0,   gap: 0.2,  shape: 'round' },
+    healer:   { name: 'Heiler',    hp: 40,  speed: 0.95, gold: 10,  pts: 22,  r: 0.29, color: '#3fd1a0', leak: 1,  cost: 3,   gap: 1.2,  shape: 'round', heal: true },
+    flyer:    { name: 'Flieger',   hp: 24,  speed: 1.15, gold: 7,   pts: 16,  r: 0.25, color: '#5fb6ff', leak: 1,  cost: 2,   gap: 0.7,  shape: 'wing', fly: true },
+    stealth:  { name: 'Schatten',  hp: 30,  speed: 1.35, gold: 8,   pts: 20,  r: 0.26, color: '#8f80c8', leak: 1,  cost: 2.5, gap: 0.7,  shape: 'dart', stealth: true },
+    golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', proof: true },
+    phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', fly: true, stealth: true },
+    boss:     { name: 'Koloss',    hp: 800, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', armor: 4 }
+  };
+  // dunklere Umrissfarbe je Gegner
+  (function () {
+    Object.keys(ENEMIES).forEach(function (k) {
+      var c = ENEMIES[k].color, n = parseInt(c.slice(1), 16);
+      var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+      ENEMIES[k].edge = 'rgb(' + Math.round(r * 0.42) + ',' + Math.round(g * 0.42) + ',' + Math.round(b * 0.42) + ')';
+    });
+  })();
+  function abilityText(t) {
+    var d = ENEMIES[t], a = [];
+    if (d.fly) a.push('fliegt');
+    if (d.stealth) a.push('getarnt');
+    if (d.proof) a.push('schussfest');
+    if (d.armor) a.push('gepanzert');
+    if (d.heal) a.push('heilt');
+    if (d.split) a.push('teilt sich');
+    return a.join(', ');
+  }
+  // kurze Erklärung, wenn ein Gegner mit Fähigkeit zum ersten Mal auftaucht
+  var INTRO = {
+    splitter: 'zerfällt in Brut',
+    healer: 'heilt Gegner in der Nähe',
+    flyer: 'fliegt direkt zur Basis – Kanonen treffen nicht',
+    stealth: 'getarnt – nur ein Sniper deckt ihn auf',
+    golem: 'schussfest – nur Kanonen-Explosionen helfen',
+    phantom: 'fliegt und ist getarnt'
   };
 
-  function hpMul(w) { return Math.pow(1.16, w - 1); }
+  /* ---------- Schwierigkeitsstufen ----------
+     unlock: ab welcher Welle ein Gegner auftauchen kann. Die Stufen überschneiden sich,
+     jede höhere bringt eigene Gegner dazu. hp = Lebenszuwachs pro Welle. */
+  var DIFFS = {
+    leicht: {
+      name: 'Leicht', lives: 30, gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
+      unlock: { bug: 1, runner: 2, swarm: 4, tank: 8 },
+      text: 'Nur einfache Gegner, viel Leben und Gold. Münzen ×0,5.'
+    },
+    normal: {
+      name: 'Normal', lives: 20, gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
+      unlock: { bug: 1, runner: 2, swarm: 4, tank: 6, splitter: 7, flyer: 9, healer: 12 },
+      text: 'Dazu Brüter, Flieger und Heiler.'
+    },
+    schwer: {
+      name: 'Schwer', lives: 15, gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
+      unlock: { bug: 1, runner: 2, swarm: 3, tank: 5, splitter: 6, flyer: 7, stealth: 8, healer: 9, golem: 11 },
+      text: 'Dazu getarnte Schatten und schussfeste Golems, der Koloss ruft Verstärkung. Münzen ×1,5.'
+    },
+    albtraum: {
+      name: 'Albtraum', lives: 10, gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
+      unlock: { bug: 1, runner: 1, swarm: 2, tank: 4, splitter: 4, flyer: 5, stealth: 6, healer: 7, golem: 8, phantom: 12 },
+      text: 'Alle Gegner, dazu Phantome (fliegend und getarnt). Wenig Leben. Münzen ×2.'
+    }
+  };
+  var DIFF_KEYS = ['leicht', 'normal', 'schwer', 'albtraum'];
+
   // die Wege sind auf dem 14er-Feld rund 1,5-mal so lang wie auf dem alten 10er-Feld;
   // etwas schnellere Gegner halten die Schwierigkeit ungefähr gleich
   var SPEED_MUL = 1.25;
 
-  // Zusammensetzung einer Welle: Liste von { t: Typ, at: Sekunden nach Wellenbeginn }
-  function makeWave(w) {
-    var q = [];
-    function add(t, n, gap, at) { for (var i = 0; i < n; i++) q.push({ t: t, at: at + i * gap }); }
-    var th = w % 5;
-    if (w === 1) add('bug', 6, 1.0, 0);
-    else if (w === 2) { add('bug', 8, 0.9, 0); add('runner', 3, 0.8, 8); }
-    else if (w === 3) { add('bug', 8, 0.8, 0); add('runner', 6, 0.55, 7); }
-    else if (w === 4) { add('swarm', 16, 0.3, 0); add('bug', 8, 0.8, 7); }
-    else if (w % 10 === 0) {
-      add('bug', 10 + w, 0.5, 0);
-      add('tank', 2 + Math.floor(w / 10), 2.5, 6);
-      add('boss', 1 + Math.floor((w - 10) / 30), 4, 10);
+  /* Wellen-Themen: welche Gegner in welcher Welle bevorzugt vorkommen (Gewichte).
+     Gezogen wird nur aus Gegnern, die auf der Stufe schon freigeschaltet sind. */
+  var THEMES = [
+    { bug: 3, runner: 2, swarm: 1, tank: 1, splitter: 1, healer: 1, flyer: 1, stealth: 1, golem: 1, phantom: 1 },  // gemischt
+    { runner: 4, bug: 2, flyer: 2, stealth: 2, phantom: 1 },                                                       // Ansturm
+    { tank: 3, golem: 3, healer: 2, bug: 1, splitter: 1 },                                                         // schwer
+    { swarm: 5, bug: 1, splitter: 2, flyer: 2 },                                                                   // Schwarm
+    { splitter: 2, healer: 2, flyer: 2, stealth: 2, golem: 2, phantom: 2, bug: 1 }                                 // Spezial
+  ];
+
+  /* Zusammensetzung einer Welle: Liste von { t: Typ, at: Sekunden nach Wellenbeginn }.
+     Feste Zufallszahlen je Welle und Stufe: dieselbe Welle ist in jeder Runde gleich. */
+  var waveCache = {};
+  function makeWave(w, diffKey) {
+    var ck = diffKey + ':' + w;
+    if (waveCache[ck]) return waveCache[ck].map(function (s) { return { t: s.t, at: s.at }; });
+    var Dd = DIFFS[diffKey], rng = rngFrom(w * 7919 + DIFF_KEYS.indexOf(diffKey) * 104729 + 17);
+    var q = [], at = 0;
+    function add(t, n, gap) {
+      for (var i = 0; i < n; i++) q.push({ t: t, at: at + i * gap });
+      at += n * gap * 0.65 + 1.2;
     }
-    else if (th === 1) { add('bug', 8 + w, 0.55, 0); add('runner', 3 + Math.floor(w / 2), 0.5, 6); }
-    else if (th === 2) { add('runner', 8 + w, 0.35, 0); add('bug', 4 + Math.floor(w / 2), 0.7, 5); }
-    else if (th === 3) { add('tank', 1 + Math.floor(w / 4), 1.8, 0); add('bug', 6 + w, 0.6, 2); }
-    else if (th === 4) { add('swarm', 14 + 2 * w, 0.2, 0); add('runner', 3 + Math.floor(w / 3), 0.6, 4); }
-    else {
-      add('bug', 6 + w, 0.5, 0);
-      add('runner', 3 + Math.floor(w / 2), 0.5, 4);
-      add('tank', 1 + Math.floor(w / 5), 2, 6);
-      add('swarm', 10 + w, 0.2, 8);
+    function open(t) { return Dd.unlock[t] !== undefined && w >= Dd.unlock[t]; }
+    var budget = (6 + 2.2 * (w - 1)) * Dd.budget;
+
+    if (w % 10 === 0) {
+      // Boss-Welle: Begleiter vorweg, dann der Koloss (später mehrere)
+      var escort = ['bug', 'tank', 'golem', 'healer'].filter(open);
+      var each = budget * 0.55 / escort.length;
+      escort.forEach(function (t) { add(t, Math.max(2, Math.round(each / ENEMIES[t].cost)), ENEMIES[t].gap); });
+      add('boss', 1 + Math.floor((w - 10) / 30), ENEMIES.boss.gap);
+    } else {
+      // Gegner, die genau jetzt neu dazukommen, werden einmal gezielt vorgestellt
+      var fresh = Object.keys(Dd.unlock).filter(function (t) { return Dd.unlock[t] === w && ENEMIES[t].cost >= 2; });
+      fresh.forEach(function (t) { var n = t === 'golem' || t === 'tank' ? 2 : 3; add(t, n, ENEMIES[t].gap); budget -= n * ENEMIES[t].cost; });
+      var theme = THEMES[(w - 1) % THEMES.length];
+      var cands = Object.keys(theme).filter(open);
+      if (!cands.length) cands = ['bug'];
+      var groups = Math.min(cands.length, 1 + Math.floor(rng() * 3));
+      var used = {};
+      for (var gI = 0; gI < groups && budget > 0.5; gI++) {
+        var total = 0, k;
+        for (k = 0; k < cands.length; k++) if (!used[cands[k]]) total += theme[cands[k]];
+        var roll = rng() * total, pickT = null;
+        for (k = 0; k < cands.length; k++) {
+          if (used[cands[k]]) continue;
+          roll -= theme[cands[k]];
+          if (roll <= 0) { pickT = cands[k]; break; }
+        }
+        if (!pickT) break;
+        used[pickT] = true;
+        var share = gI === groups - 1 ? budget : budget * (0.4 + 0.3 * rng());
+        var n = Math.max(pickT === 'swarm' ? 6 : 2, Math.round(share / ENEMIES[pickT].cost));
+        add(pickT, n, ENEMIES[pickT].gap * (0.85 + 0.3 * rng()));
+        budget -= n * ENEMIES[pickT].cost;
+      }
     }
     q.sort(function (a, b) { return a.at - b.at; });
-    return q;
+    waveCache[ck] = q;
+    return q.map(function (s) { return { t: s.t, at: s.at }; });
   }
 
   function waveSummary(w) {
     var count = {}, order = [];
-    makeWave(w).forEach(function (s) {
+    makeWave(w, S.diff).forEach(function (s) {
       if (!count[s.t]) { count[s.t] = 0; order.push(s.t); }
       count[s.t]++;
     });
-    return order.map(function (t) { return ENEMIES[t].name + ' ×' + count[t]; }).join(' · ');
+    return order.map(function (t) {
+      var a = abilityText(t);
+      return ENEMIES[t].name + ' ×' + count[t] + (a ? ' (' + a + ')' : '');
+    }).join(' · ');
   }
 
   /* ---------- Zustand ---------- */
@@ -595,6 +701,8 @@
   var state = 'ready';        // ready | playing | paused | over
   var mapKey = A.lsGet('arcade-td-map', 'schlange');
   if (!MAPS[mapKey]) mapKey = 'schlange';
+  var diffKey = A.lsGet('arcade-td-diff', 'normal');
+  if (!DIFFS[diffKey]) diffKey = 'normal';
   var speedMul = 1;
   var autoOn = false;
   var uid = 0;
@@ -605,15 +713,17 @@
   var C = {};
 
   function newGame() {
-    var path = buildPath(mapKey);
+    var path = buildPath(mapKey), Dd = DIFFS[diffKey];
     S = {
-      map: mapKey, path: path,
-      gold: START_GOLD, lives: START_LIVES, wave: 0, score: 0, kills: 0, bossKills: 0,
+      map: mapKey, path: path, flyPath: makeFlyPath(path), diff: diffKey,
+      gold: Dd.gold, lives: Dd.lives, wave: 0, score: 0, kills: 0, bossKills: 0,
       towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [],
-      queue: [], clock: 0, running: false, autoWait: 0,
+      queue: [], clock: 0, running: false, autoWait: 0, introduced: {},
       selected: null, armed: 'arrow', shake: 0, baseFlash: 0, time: 0
     };
   }
+  // Highscore-Liste je Karte und Stufe (Normal behält die alten Listen)
+  function scoreKey(m, d) { return 'td-' + m + (d === 'normal' ? '' : '-' + d); }
 
   /* Bauregeln. Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem
      anderen Turm, nicht auf einem Hindernis oder im Wasser. Hügel sind Flächen nur für Hügel-Truppen
@@ -770,7 +880,7 @@
   function startWave() {
     if (state !== 'playing' || S.running) return;
     S.wave++;
-    S.queue = makeWave(S.wave);
+    S.queue = makeWave(S.wave, S.diff);
     S.clock = 0;
     S.running = true;
     snd('tdWave');
@@ -789,22 +899,45 @@
     if (autoOn) S.autoWait = 2.5;
   }
 
-  function spawnEnemy(type) {
-    var def = ENEMIES[type], w = S.wave;
-    var hp = Math.round(def.hp * hpMul(w));
-    var e = {
-      type: type, hp: hp, max: hp, speed: def.speed * SPEED_MUL * (0.95 + Math.random() * 0.1), d: 0, x: 0, y: 0, a: 0,
-      r: def.r, armor: def.armor || 0,
-      gold: Math.round(def.gold * (1 + 0.04 * (w - 1))), pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
-      leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10
-    };
-    posAt(S.path, 0, e);
-    S.enemies.push(e);
-    if (type === 'boss') snd('tdBoss');
+  // Flugroute: gerade vom Eingang zur Basis (Flieger kürzen den Weg ab)
+  function makeFlyPath(path) {
+    var a = path.pts[0], b = { x: path.base.c + 0.5, y: path.base.r + 0.5 };
+    var dx = b.x - a.x, dy = b.y - a.y, len = Math.sqrt(dx * dx + dy * dy);
+    return { pts: [a, b], cum: [0, len], ang: [Math.atan2(dy, dx)], total: len };
   }
 
-  function hit(e, dmg) {
+  // opts: { d, path } um Brut oder Verstärkung mitten auf dem Weg erscheinen zu lassen
+  function spawnEnemy(type, opts) {
+    var def = ENEMIES[type], w = Math.max(1, S.wave), Dd = DIFFS[S.diff];
+    var hp = Math.round(def.hp * Math.pow(Dd.hp, w - 1));
+    var e = {
+      type: type, hp: hp, max: hp, speed: def.speed * SPEED_MUL * Dd.speed * (0.95 + Math.random() * 0.1),
+      d: 0, x: 0, y: 0, a: 0, r: def.r, armor: def.armor || 0,
+      gold: Math.round(def.gold * (1 + 0.04 * (w - 1))), pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
+      leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10,
+      fly: !!def.fly, stealth: !!def.stealth, proof: !!def.proof, heal: !!def.heal, split: def.split || 0,
+      seen: false, healT: 1 + Math.random(), summonT: 6, immT: 0,
+      path: def.fly ? S.flyPath : S.path
+    };
+    if (opts) { e.d = opts.d; e.path = opts.path || e.path; }
+    posAt(e.path, e.d, e);
+    S.enemies.push(e);
+    if (type === 'boss') snd('tdBoss');
+    // neuer Gegner mit Fähigkeit: einmal pro Runde kurz erklären
+    if (INTRO[type] && !S.introduced[type]) {
+      S.introduced[type] = true;
+      popText(N / 2, 1.1, 'Neu: ' + def.name + ' – ' + INTRO[type], def.color);
+    }
+    return e;
+  }
+
+  // blast = Explosionsschaden; schussfeste Gegner nehmen nur den
+  function hit(e, dmg, blast) {
     if (e.dead) return;
+    if (e.proof && !blast) {
+      if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'immun', '#c8ccd2'); e.immT = 1.2; }
+      return;
+    }
     e.hp -= Math.max(dmg * 0.25, dmg - e.armor);
     e.flash = 0.1;
     if (e.hp <= 0) kill(e);
@@ -824,6 +957,10 @@
       puff(e.x, e.y, ENEMIES[e.type].color, 8, 1.8);
       snd('tdKill');
     }
+    // Brüter zerfällt in kleine Brut, die vom selben Punkt aus weiterläuft
+    for (var k = 0; k < e.split; k++) {
+      spawnEnemy('mite', { d: Math.max(0, e.d - 0.12 - k * 0.22), path: e.path });
+    }
     popText(e.x, e.y - 0.25, '+' + e.gold, '#ffb84d');
   }
 
@@ -840,14 +977,23 @@
 
   /* ---------- Schritt der Spiellogik ---------- */
 
+  // kann dieser Turm diesen Gegner überhaupt angreifen?
+  function canTarget(t, e) {
+    if (e.stealth && !e.seen) return false;           // getarnt und von keinem Sniper entdeckt
+    if (e.fly && t.type === 'cannon') return false;   // Kanonenkugeln treffen keine Flieger
+    if (e.proof && t.type !== 'cannon') return false; // schussfest: nur Explosionen
+    return true;
+  }
+
   function pickTarget(t, st) {
     var best = null, bv = 0, i;
     for (i = 0; i < S.enemies.length; i++) {
       var e = S.enemies[i];
-      if (e.dead) continue;
+      if (e.dead || !canTarget(t, e)) continue;
       var dx = e.x - t.x, dy = e.y - t.y, lim = st.range + e.r;
       if (dx * dx + dy * dy > lim * lim) continue;
-      var v = t.mode === 'strong' ? e.hp : (t.mode === 'weak' ? -e.hp : e.d);
+      // "Erster" = wer am weitesten ist (Flieger nach Anteil ihrer kürzeren Route)
+      var v = t.mode === 'strong' ? e.hp : (t.mode === 'weak' ? -e.hp : e.d / e.path.total);
       if (best === null || v > bv) { best = e; bv = v; }
     }
     return best;
@@ -867,7 +1013,7 @@
       var dx = e.x - ox, dy = e.y - oy;
       var tt = Math.sqrt(dx * dx + dy * dy) / 6;
       var sp = e.speed * (e.slowT > 0 ? 1 - e.slowF : 1);
-      var fut = posAt(S.path, Math.min(S.path.total, e.d + sp * tt), {});
+      var fut = posAt(e.path, Math.min(e.path.total, e.d + sp * tt), {});
       S.shots.push({ k: 'shell', x: ox, y: oy, tx: fut.x, ty: fut.y, dmg: st.dmg, splash: st.splash, v: 6, color: def.color });
     } else {
       hit(e, st.dmg);
@@ -875,13 +1021,14 @@
     }
   }
 
+  // Explosion am Boden: trifft alles in der Nähe außer Fliegern, zählt als Explosionsschaden
   function explode(s) {
     var i;
     for (i = 0; i < S.enemies.length; i++) {
       var e = S.enemies[i];
-      if (e.dead) continue;
+      if (e.dead || e.fly) continue;
       var dx = e.x - s.tx, dy = e.y - s.ty, lim = s.splash + e.r;
-      if (dx * dx + dy * dy <= lim * lim) hit(e, s.dmg);
+      if (dx * dx + dy * dy <= lim * lim) hit(e, s.dmg, true);
     }
     pulse(s.tx, s.ty, s.splash, 0.35, s.color, true);
     snd('tdBoom');
@@ -904,19 +1051,55 @@
       if (S.autoWait <= 0) startWave();
     }
 
-    // Gegner
+    // Scharfschützen decken getarnte Gegner in ihrer Reichweite auf
+    var spotters = [];
+    for (i = 0; i < S.towers.length; i++) {
+      if (S.towers[i].type === 'sniper') spotters.push({ x: S.towers[i].x, y: S.towers[i].y, r: TOWERS.sniper.lv[S.towers[i].lv].range });
+    }
+
+    // Gegner (die Liste kann während der Schleife wachsen: Brut, Verstärkung)
+    var summon = DIFFS[S.diff].summon;
     for (i = 0; i < S.enemies.length; i++) {
       e = S.enemies[i];
       if (e.dead) continue;
       if (e.slowT > 0) e.slowT -= dt;
       if (e.flash > 0) e.flash -= dt;
+      if (e.immT > 0) e.immT -= dt;
       e.d += e.speed * (e.slowT > 0 ? 1 - e.slowF : 1) * dt;
-      if (e.d >= S.path.total) {
+      if (e.d >= e.path.total) {
         leak(e);
         if (state !== 'playing') return;
         continue;
       }
-      posAt(S.path, e.d, e);
+      posAt(e.path, e.d, e);
+      if (e.stealth) {
+        e.seen = false;
+        for (var sp = 0; sp < spotters.length && !e.seen; sp++) {
+          var sx = e.x - spotters[sp].x, sy = e.y - spotters[sp].y, sr = spotters[sp].r + e.r;
+          if (sx * sx + sy * sy <= sr * sr) e.seen = true;
+        }
+      }
+      // Heiler: alle 1,2 s heilt er Gegner im Umkreis um 6 % ihres Lebens
+      if (e.heal && (e.healT -= dt) <= 0) {
+        e.healT = 1.2;
+        var healed = false;
+        for (var hI = 0; hI < S.enemies.length; hI++) {
+          var o = S.enemies[hI];
+          if (o.dead || o.hp >= o.max) continue;
+          var hx = o.x - e.x, hy = o.y - e.y;
+          if (hx * hx + hy * hy > 1.7 * 1.7) continue;
+          o.hp = Math.min(o.max, o.hp + o.max * 0.06);
+          healed = true;
+        }
+        if (healed) pulse(e.x, e.y, 1.7, 0.5, ENEMIES.healer.color, false);
+      }
+      // Koloss ruft auf höheren Stufen alle 6 s zwei Krabbler herbei
+      if (summon && e.type === 'boss' && (e.summonT -= dt) <= 0) {
+        e.summonT = 6;
+        spawnEnemy('bug', { d: Math.max(0, e.d - 0.4), path: e.path });
+        spawnEnemy('bug', { d: Math.max(0, e.d - 0.8), path: e.path });
+        pulse(e.x, e.y, 1, 0.5, ENEMIES.boss.color, false);
+      }
     }
 
     // Türme
@@ -1060,88 +1243,140 @@
     }
   }
 
+  /* Einheitlicher Bauplan für alle Gegner:
+     Schatten am Boden → (Flieger schweben darüber) → Körper in eigener Silhouette mit dunklem Umriss
+     → Merkmal der Fähigkeit → zwei Augen, die in Laufrichtung schauen → Lebensleiste.
+     Getarnte Gegner sind nur schemenhaft zu sehen, bis ein Sniper sie aufdeckt. */
   function drawEnemy(g, e, now) {
-    var def = ENEMIES[e.type], r = e.r;
-    var col = e.flash > 0 ? '#ffffff' : def.color;
+    var def = ENEMIES[e.type], r = e.r, k;
+    var col = e.flash > 0 ? '#ffffff' : def.color, edge = def.edge;
+    var hidden = e.stealth && !e.seen;
+    var alpha = hidden ? 0.22 + 0.1 * Math.sin(now / 180 + e.seed) : 1;
+    var lift = e.fly ? 0.24 + 0.04 * Math.sin(now / 170 + e.seed) : 0;
+    var bob = e.fly ? 0 : Math.abs(Math.sin(now / 110 + e.seed)) * 0.025;
+
     g.save();
     g.translate(e.x, e.y);
+    // Schatten (bei Fliegern kleiner und blasser, weil sie höher sind)
+    g.globalAlpha = alpha * (e.fly ? 0.45 : 1);
     g.fillStyle = 'rgba(0,0,0,0.3)';
-    g.beginPath(); g.ellipse(0.03, 0.09, r * 0.95, r * 0.6, 0, 0, TAU); g.fill();
+    g.beginPath(); g.ellipse(0.03, 0.1, r * (e.fly ? 0.7 : 0.95), r * (e.fly ? 0.4 : 0.55), 0, 0, TAU); g.fill();
+    g.globalAlpha = alpha;
+    g.translate(0, -lift - bob);
+    g.rotate(e.a);
     g.lineJoin = 'round';
-    if (e.type === 'bug') {
-      var wig = Math.sin(now / 90 + e.seed) * 0.05;
-      g.save(); g.rotate(e.a);
-      g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 0.04;
-      for (var l = -1; l <= 1; l += 2) {
-        for (var k = -1; k <= 1; k++) {
-          g.beginPath(); g.moveTo(k * 0.1, 0); g.lineTo(k * 0.1 + wig * l, l * (r + 0.1)); g.stroke();
-        }
+    g.lineWidth = 0.045;
+    g.strokeStyle = edge;
+    g.fillStyle = col;
+
+    var shape = def.shape;
+    if (shape === 'round') {
+      // kleine Beine, die beim Laufen zappeln
+      var wig = Math.sin(now / 80 + e.seed) * 0.05;
+      g.save(); g.strokeStyle = edge; g.lineWidth = 0.035;
+      for (var l = -1; l <= 1; l += 2) for (k = -1; k <= 1; k++) {
+        g.beginPath(); g.moveTo(k * r * 0.4, 0); g.lineTo(k * r * 0.4 + wig * l, l * (r + 0.08)); g.stroke();
       }
       g.restore();
-      g.fillStyle = col; circ(g, 0, 0, r); g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 0.04; circ(g, 0, 0, r); g.stroke();
-      g.rotate(e.a);
-      g.fillStyle = '#fff';
-      circ(g, r * 0.45, -r * 0.4, r * 0.24); g.fill();
-      circ(g, r * 0.45, r * 0.4, r * 0.24); g.fill();
-      g.fillStyle = '#10182a';
-      circ(g, r * 0.55, -r * 0.4, r * 0.11); g.fill();
-      circ(g, r * 0.55, r * 0.4, r * 0.11); g.fill();
-    } else if (e.type === 'runner') {
-      g.rotate(e.a);
-      g.fillStyle = col;
+      circ(g, 0, 0, r); g.fill(); g.stroke();
+    } else if (shape === 'dart') {
+      // spitz nach vorn: schnell
       g.beginPath();
-      g.moveTo(r * 1.4, 0); g.lineTo(-r, -r * 0.95); g.lineTo(-r * 0.35, 0); g.lineTo(-r, r * 0.95);
-      g.closePath(); g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 0.035; g.stroke();
-      g.fillStyle = 'rgba(255,255,255,0.7)';
-      circ(g, r * 0.2, 0, r * 0.2); g.fill();
-    } else if (e.type === 'tank') {
-      g.rotate(e.a);
-      g.fillStyle = col;
-      rrect(g, -r, -r * 0.85, r * 2, r * 1.7, r * 0.35); g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 0.045; g.stroke();
-      g.fillStyle = 'rgba(0,0,0,0.3)';
-      g.fillRect(-r * 0.9, -r * 0.85, r * 1.8, r * 0.18);
-      g.fillRect(-r * 0.9, r * 0.67, r * 1.8, r * 0.18);
-      g.fillStyle = e.flash > 0 ? '#fff' : '#a08cff';
-      circ(g, 0, 0, r * 0.5); g.fill();
-      g.fillRect(0, -r * 0.1, r * 1.05, r * 0.2);
-    } else if (e.type === 'swarm') {
-      var fl = Math.sin(now / 50 + e.seed * 5) * 0.4;
-      g.fillStyle = 'rgba(255,255,255,0.35)';
-      g.beginPath(); g.ellipse(0, -r * 0.7, r * 0.45, r * (0.9 + fl * 0.3), 0, 0, TAU); g.fill();
-      g.beginPath(); g.ellipse(0, r * 0.7, r * 0.45, r * (0.9 - fl * 0.3), 0, 0, TAU); g.fill();
-      g.fillStyle = col; circ(g, 0, 0, r); g.fill();
-      g.fillStyle = '#10182a'; circ(g, r * 0.3, 0, r * 0.28); g.fill();
-    } else {
-      // Boss: großer Körper mit Zacken und glühendem Kern
-      var pulse = 0.5 + 0.5 * Math.sin(now / 240);
-      g.fillStyle = col;
+      g.moveTo(r * 1.35, 0); g.quadraticCurveTo(0, -r * 1.15, -r, -r * 0.85); g.lineTo(-r * 0.45, 0);
+      g.lineTo(-r, r * 0.85); g.quadraticCurveTo(0, r * 1.15, r * 1.35, 0);
+      g.closePath(); g.fill(); g.stroke();
+    } else if (shape === 'shell') {
+      // gepanzerter Rücken aus Platten
+      rrect(g, -r, -r * 0.88, r * 2, r * 1.76, r * 0.45); g.fill(); g.stroke();
+      g.strokeStyle = 'rgba(0,0,0,0.28)'; g.lineWidth = 0.03;
+      for (k = -1; k <= 1; k++) { g.beginPath(); g.moveTo(k * r * 0.45, -r * 0.8); g.lineTo(k * r * 0.45, r * 0.8); g.stroke(); }
+    } else if (shape === 'sac') {
+      // Körper mit Eiersäcken hinten
+      for (k = -1; k <= 1; k++) { circ(g, -r * 0.75, k * r * 0.55, r * 0.38); g.fill(); g.stroke(); }
+      circ(g, r * 0.1, 0, r * 0.82); g.fill(); g.stroke();
+    } else if (shape === 'wing') {
+      // flatternde Flügel
+      var flap = Math.sin(now / 60 + e.seed * 3);
+      g.save(); g.globalAlpha = alpha * 0.75; g.fillStyle = 'rgba(255,255,255,0.55)'; g.strokeStyle = edge; g.lineWidth = 0.03;
+      g.beginPath(); g.ellipse(-r * 0.1, -r * 0.85, r * 0.55, r * (0.45 + 0.25 * flap), -0.3, 0, TAU); g.fill(); g.stroke();
+      g.beginPath(); g.ellipse(-r * 0.1, r * 0.85, r * 0.55, r * (0.45 - 0.25 * flap), 0.3, 0, TAU); g.fill(); g.stroke();
+      g.restore();
+      g.beginPath(); g.ellipse(0, 0, r * 1.05, r * 0.7, 0, 0, TAU); g.fill(); g.stroke();
+    } else if (shape === 'block') {
+      // Golem: kantiger Stein mit Rissen
       g.beginPath();
-      for (var s = 0; s < 14; s++) {
-        var rr = s % 2 ? r * 0.82 : r * 1.12;
-        var aa = now / 3000 + s / 14 * TAU;
-        if (s === 0) g.moveTo(Math.cos(aa) * rr, Math.sin(aa) * rr); else g.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr);
+      for (k = 0; k < 8; k++) {
+        var ga = k / 8 * TAU + 0.39, gr = r * (k % 2 ? 0.92 : 1.04);
+        if (k === 0) g.moveTo(Math.cos(ga) * gr, Math.sin(ga) * gr); else g.lineTo(Math.cos(ga) * gr, Math.sin(ga) * gr);
       }
-      g.closePath(); g.fill();
-      g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 0.05; g.stroke();
-      g.fillStyle = '#2a0d33'; circ(g, 0, 0, r * 0.6); g.fill();
+      g.closePath(); g.fill(); g.stroke();
+      g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 0.03;
+      g.beginPath(); g.moveTo(-r * 0.6, -r * 0.2); g.lineTo(-r * 0.15, r * 0.1); g.lineTo(-r * 0.3, r * 0.55); g.stroke();
+      g.beginPath(); g.moveTo(r * 0.05, -r * 0.7); g.lineTo(r * 0.2, -r * 0.3); g.stroke();
+    } else {
+      // Koloss: großer Körper mit rotierenden Zacken und glühendem Kern
+      var pulse = 0.5 + 0.5 * Math.sin(now / 240);
+      g.beginPath();
+      for (k = 0; k < 14; k++) {
+        var rr = k % 2 ? r * 0.82 : r * 1.12, aa = now / 3000 + k / 14 * TAU;
+        if (k === 0) g.moveTo(Math.cos(aa) * rr, Math.sin(aa) * rr); else g.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr);
+      }
+      g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#2a0d33'; circ(g, -r * 0.1, 0, r * 0.5); g.fill();
       g.fillStyle = 'hsl(300,100%,' + (60 + 20 * pulse) + '%)';
-      circ(g, 0, 0, r * (0.28 + 0.06 * pulse)); g.fill();
+      circ(g, -r * 0.1, 0, r * (0.22 + 0.05 * pulse)); g.fill();
     }
+
+    // Merkmal der Fähigkeit auf dem Rücken
+    if (def.heal) {
+      g.fillStyle = '#ffffff';
+      g.fillRect(-r * 0.42, -r * 0.1, r * 0.5, r * 0.2);
+      g.fillRect(-r * 0.27, -r * 0.25, r * 0.2, r * 0.5);
+    }
+    if (def.armor && shape !== 'boss') {
+      g.fillStyle = 'rgba(255,255,255,0.25)';
+      rrect(g, -r * 0.6, -r * 0.55, r * 0.5, r * 1.1, r * 0.15); g.fill();
+    }
+
+    // Augen: immer gleich gebaut, schauen nach vorn (Laufrichtung)
+    var er = Math.max(0.045, r * 0.24), ex = r * (shape === 'dart' ? 0.55 : shape === 'boss' ? 0.55 : 0.42), ey = r * 0.36;
+    g.fillStyle = '#ffffff';
+    circ(g, ex, -ey, er); g.fill();
+    circ(g, ex, ey, er); g.fill();
+    g.fillStyle = shape === 'boss' ? '#ff3df0' : '#10182a';
+    circ(g, ex + er * 0.35, -ey, er * 0.5); g.fill();
+    circ(g, ex + er * 0.35, ey, er * 0.5); g.fill();
     g.restore();
 
+    // Tarnung: gestrichelter Umriss, solange niemand ihn sieht; aufgedeckt ein lila Ring
+    if (e.stealth) {
+      g.save();
+      g.strokeStyle = hidden ? 'rgba(200,190,255,0.5)' : 'rgba(190,150,255,0.9)';
+      g.lineWidth = 0.035;
+      if (hidden) g.setLineDash([0.08, 0.08]);
+      circ(g, e.x, e.y - lift, r + 0.08); g.stroke();
+      g.restore();
+    }
+    if (hidden) return; // keine Lebensleiste, solange getarnt
+
+    var top = e.y - lift - r - 0.2;
     if (e.hp < e.max) {
-      var bw = Math.max(0.5, r * 2.2), bx = e.x - bw / 2, by = e.y - r - 0.2;
+      var bw = Math.max(0.5, r * 2.2), bx = e.x - bw / 2;
       g.fillStyle = 'rgba(0,0,0,0.6)';
-      g.fillRect(bx - 0.02, by - 0.02, bw + 0.04, 0.1);
+      g.fillRect(bx - 0.02, top - 0.02, bw + 0.04, 0.1);
       g.fillStyle = e.hp / e.max > 0.5 ? '#46e36a' : (e.hp / e.max > 0.25 ? '#ffb84d' : '#ff5d73');
-      g.fillRect(bx, by, bw * Math.max(0, e.hp / e.max), 0.06);
+      g.fillRect(bx, top, bw * Math.max(0, e.hp / e.max), 0.06);
+    }
+    if (e.proof) {
+      // kleines Schild-Symbol: nur Explosionen helfen
+      g.fillStyle = '#c8ccd2'; g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 0.02;
+      var sx = e.x + r * 0.9, sy = top - 0.02;
+      g.beginPath(); g.moveTo(sx - 0.08, sy - 0.07); g.lineTo(sx + 0.08, sy - 0.07); g.lineTo(sx + 0.08, sy + 0.02);
+      g.quadraticCurveTo(sx, sy + 0.12, sx - 0.08, sy + 0.02); g.closePath(); g.fill(); g.stroke();
     }
     if (e.slowT > 0) {
       g.strokeStyle = 'rgba(140,238,255,0.85)'; g.lineWidth = 0.04;
-      circ(g, e.x, e.y, r + 0.07); g.stroke();
+      circ(g, e.x, e.y - lift, r + 0.07); g.stroke();
     }
   }
 
@@ -1514,7 +1749,9 @@
 
   A.addStyle(
     '#game-td{gap:12px}' +
-    '#game-td.playing .top,#game-td.playing #tdMaps{display:none}' +
+    '#game-td.playing .top,#game-td.playing #tdMaps,#game-td.playing #tdDiff{display:none}' +
+    '.modes.c4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
+    '#tdDiff .mode span{min-height:38px;font-size:.875rem}' +
     '.td-dock{display:grid;align-content:start;gap:8px;min-height:148px}' +
     '.td-build{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}' +
     '.tw-btn{display:grid;justify-items:center;gap:1px;min-width:0;padding:7px 4px 6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;color:var(--fg);font:500 .8125rem var(--font-display);cursor:pointer;touch-action:manipulation}' +
@@ -1558,8 +1795,8 @@
     /* breiter Bildschirm: großes Spielfeld links, Bedienung rechts */
     '.app.wide-td{max-width:1180px}' +
     '@media (min-width:900px){' +
-      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board stats" "board dock" "board act" "board next" "name .";column-gap:24px;align-items:start}' +
-      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdStats{grid-area:stats}#tdDock{grid-area:dock}#game-td .td-act{grid-area:act}#tdNext{grid-area:next;text-align:left}' +
+      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board diff" "board stats" "board dock" "board act" "board next" "name .";column-gap:24px;align-items:start}' +
+      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdDiff{grid-area:diff}#tdStats{grid-area:stats}#tdDock{grid-area:dock}#game-td .td-act{grid-area:act}#tdNext{grid-area:next;text-align:left}' +
       '#tdWrap{grid-area:board;width:100%;max-width:calc(100vh - 160px);justify-self:center}' +
       '#tdMapName{grid-area:name}' +
       '#tdStats{grid-template-columns:1fr 1fr}' +
@@ -1569,6 +1806,7 @@
   var HTML =
     '<header class="top"><h1>Tower Defense</h1><p class="sub">Turm wählen, aufs Feld ziehen, loslassen</p></header>' +
     '<fieldset class="modes" id="tdMaps"><legend class="sr">Karte</legend></fieldset>' +
+    '<fieldset class="modes c4" id="tdDiff"><legend class="sr">Schwierigkeit</legend></fieldset>' +
     '<section class="stats" id="tdStats" aria-label="Spielstand">' +
       '<div class="stat"><span class="label">Welle</span><span class="value" id="tdWave">0</span></div>' +
       '<div class="stat"><span class="label">Leben</span><span class="value" id="tdLives">20</span></div>' +
@@ -1706,11 +1944,11 @@
 
   function setLocked(lock) {
     D.root.classList.toggle('playing', lock);
-    var inputs = D.maps.querySelectorAll('input');
+    var inputs = D.root.querySelectorAll('#tdMaps input, #tdDiff input');
     for (var i = 0; i < inputs.length; i++) inputs[i].disabled = lock;
   }
 
-  function bestScore() { return A.scores.best('td-' + mapKey); }
+  function bestScore() { return A.scores.best(scoreKey(mapKey, diffKey)); }
 
   function toReady(reroll) {
     state = 'ready';
@@ -1720,7 +1958,8 @@
     var intro = mapKey === 'zufall'
       ? '„' + S.path.name + '“. Neue Karte mit 🎲 oder per Code laden.'
       : MAPS[mapKey].text;
-    showOv('Bereit?', intro + ' Sniper nur auf Hügeln. Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
+    var Dd = DIFFS[diffKey];
+    showOv('Bereit?', intro + ' Stufe ' + Dd.name + ': ' + Dd.lives + ' Leben. ' + Dd.text + ' Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
     setLocked(false);
     cache = {};
@@ -1755,11 +1994,11 @@
     state = 'over';
     var done = S.running ? S.wave - 1 : S.wave;
     var text = 'Welle ' + S.wave + ' erreicht, ' + S.score + ' Punkte.';
-    if (A.scores.qualifies('td-' + mapKey, S.score)) {
-      A.scores.add('td-' + mapKey, A.playerName(), S.score);
+    if (A.scores.qualifies(scoreKey(mapKey, S.diff), S.score)) {
+      A.scores.add(scoreKey(mapKey, S.diff), A.playerName(), S.score);
       text += ' Neuer Highscore für ' + A.playerName() + '!';
     }
-    var coins = Math.max(0, done) + 5 * S.bossKills;
+    var coins = Math.round((Math.max(0, done) + 5 * S.bossKills) * DIFFS[S.diff].coins);
     if (coins > 0) {
       A.addCoins(coins);
       text += ' +' + coins + ' Münzen.';
@@ -1830,6 +2069,24 @@
     var tok = function (n) { return css.getPropertyValue(n).trim(); };
     C.bg = tok('--bg'); C.surface = tok('--surface'); C.line = tok('--line');
     C.font = tok('--font-display') || 'sans-serif';
+
+    // Schwierigkeitswahl
+    D.diff = q('tdDiff');
+    DIFF_KEYS.forEach(function (k) {
+      var label = document.createElement('label');
+      label.className = 'mode';
+      label.innerHTML = '<input type="radio" name="td-diff"><span></span>';
+      label.querySelector('input').value = k;
+      label.querySelector('input').checked = k === diffKey;
+      label.querySelector('span').textContent = DIFFS[k].name;
+      D.diff.appendChild(label);
+    });
+    D.diff.addEventListener('change', function (e) {
+      if (!e.target.checked) return;
+      diffKey = e.target.value;
+      A.lsSet('arcade-td-diff', diffKey);
+      if (state === 'ready' || state === 'over') toReady(false);
+    });
 
     // Kartenwahl
     MAP_KEYS.forEach(function (k) {
@@ -1911,7 +2168,7 @@
     D.scores = q('tdScores');
     D.scores.addEventListener('click', function () {
       pauseForPanel();
-      A.showScores('Highscores · Tower Defense', MAP_KEYS.map(function (k) { return { label: MAPS[k].name, id: 'td-' + k }; }), 'td-' + mapKey);
+      A.showScores('Highscores · Tower Defense · ' + DIFFS[diffKey].name, MAP_KEYS.map(function (k) { return { label: MAPS[k].name, id: scoreKey(k, diffKey) }; }), scoreKey(mapKey, diffKey));
     });
 
     // nach einem Mausklick den Fokus vom Knopf nehmen, sonst löst die Leertaste ihn noch einmal aus
@@ -1949,7 +2206,7 @@
     document.addEventListener('pointerup', function () {
       setTimeout(function () {
         var a = document.activeElement;
-        if (a && a.name === 'td-map') a.blur();
+        if (a && (a.name === 'td-map' || a.name === 'td-diff')) a.blur();
       }, 30);
     });
 
@@ -2027,7 +2284,7 @@
     icon: TD_ICON,
     record: function () {
       var top = 0;
-      MAP_KEYS.forEach(function (k) { top = Math.max(top, A.scores.best('td-' + k)); });
+      MAP_KEYS.forEach(function (k) { DIFF_KEYS.forEach(function (d) { top = Math.max(top, A.scores.best(scoreKey(k, d))); }); });
       return top;
     },
     init: init,
