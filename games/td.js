@@ -564,7 +564,6 @@
   // Fähigkeiten für das Turm-Menü (Name + Erklärung)
   var ABIL = {
     air:     { name: 'Luftabwehr',      text: 'trifft auch Flieger' },
-    ground:  { name: 'Nur Boden',       text: 'trifft keine Flieger' },
     blast:   { name: 'Explosiv',        text: 'schadet auch Gepanzerten' },
     thermal: { name: 'Thermalsicht',    text: 'sieht und trifft Geister' },
     pierce:  { name: 'Durchschuss',     text: 'trifft auch den Gegner dahinter' },
@@ -581,7 +580,7 @@
   function towerAbils(type, lv) {
     var d = TOWERS[type], st = d.lv[lv], a = [];
     if (d.support) return ['support', 'hill', 'single'];
-    a.push(d.air ? 'air' : 'ground');
+    if (d.air) a.push('air');
     if (d.hill) a.push('hill');
     if (st.splash) a.push('splash');
     if (st.slow && !st.nova) a.push('slow');
@@ -596,7 +595,7 @@
   function towerTraits(type, lv) {
     var d = TOWERS[type], st = d.lv[lv || 0], a = [];
     if (d.support) return 'Hilfs-Truppe · gibt Thermalsicht';
-    a.push(d.air ? 'Boden + Luft' : 'nur Boden');
+    if (d.air) a.push('trifft Flieger');
     if (d.dmgType === 'blast' || st.blast) a.push('trifft Gepanzerte');
     if (d.thermal || st.thermal) a.push('Thermalsicht');
     if (st.pierce) a.push('Durchschuss');
@@ -698,8 +697,7 @@
   var BASE_HP = 100;
 
   /* Spielmodi. Kampagne: feste Rundenzahl je Stufe (rounds), am Ende der Titan.
-     Gegner werden dort langsamer stärker (bis final-fach in der letzten Welle),
-     Turmstufe 3 gibt es ab einem Drittel, Stufe 4 ab der Hälfte der Runden.
+     Gegner werden dort langsamer stärker (bis final-fach in der letzten Welle).
      Endlos: wie bisher, Leben wächst pro Welle um den Faktor hp, ohne Ende. */
   var MODES = { kampagne: { name: 'Kampagne' }, endlos: { name: 'Endlos' } };
   var MODE_KEYS = ['kampagne', 'endlos'];
@@ -710,14 +708,6 @@
     if (mode !== 'kampagne') return Math.pow(Dd.hp, w - 1);
     var f = Math.min(1, Math.max(0, (w - 1) / (Dd.rounds - 1)));
     return Math.pow(Dd.final, Math.pow(f, 0.8));
-  }
-  // ab welcher Welle die nächste Stufe eines Turms gekauft werden kann (0 = sofort)
-  function lvGate(t) {
-    if (!S || S.mode !== 'kampagne') return 0;
-    var nx = t.lv + 1, R = DIFFS[S.diff].rounds;
-    if (nx >= 3) return Math.round(R / 2);
-    if (nx >= 2) return Math.round(R / 3);
-    return 0;
   }
 
   // die Wege sind auf dem 14er-Feld rund 1,5-mal so lang wie auf dem alten 10er-Feld;
@@ -1027,8 +1017,6 @@
     if (!t) return;
     var cost = upgradeCost(t);
     if (!cost) return;
-    var gate = lvGate(t);
-    if (S.wave < gate) { popText(t.x, t.y - 0.3, 'Ab Welle ' + gate, '#ff5d73'); snd('tdNo'); return; }
     if (S.gold < cost) { popText(t.x, t.y - 0.3, 'Zu wenig Gold', '#ff5d73'); snd('tdNo'); return; }
     S.gold -= cost;
     t.spent += cost;
@@ -2187,7 +2175,6 @@
     lines.push({ t: def.name, font: '800 ' + Math.round(fs * 1.12) + 'px ' + C.font, color: def.color, ind: 0 });
     lines.push({ t: 'Leben ' + Math.max(0, Math.ceil(e.hp)) + ' / ' + e.max, font: bold, color: '#eef2f8', ind: 0 });
     if (e.shieldMax) lines.push({ t: 'Schild ' + Math.ceil(e.shield) + ' / ' + e.shieldMax, font: bold, color: '#8fc8ff', ind: 0 });
-    if (!def.skills.length) lines.push({ t: 'keine besonderen Fähigkeiten', font: norm, color: '#a9b4c6', ind: 0 });
     def.skills.forEach(function (sk) {
       var name = SKILLS[sk].name + (sk === 'split' ? ' (' + def.split + ')' : '');
       lines.push({ t: name, font: bold, color: '#eef2f8', ind: 0 });
@@ -2225,8 +2212,6 @@
     '#game-td.playing .top,#game-td.playing #tdMaps,#game-td.playing #tdRun,#game-td.playing #tdDiff{display:none}' +
     '.modes.c2{grid-template-columns:1fr 1fr}' +
     '#tdRun .mode span{min-height:38px;font-size:.875rem}' +
-    '#tdDiff .mode span{flex-direction:column;gap:0;line-height:1.15}' +
-    '#tdDiff .mode span small{display:block;font:600 .625rem var(--font-mono);opacity:.75}' +
     '#tdResume{background:var(--food);color:#1a1206}' +
     '.td-stars{color:var(--food);letter-spacing:.1em}' +
     '.modes.c4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
@@ -2320,7 +2305,7 @@
   );
 
   var HTML =
-    '<header class="top"><h1>Tower Defense</h1><p class="sub">Turm wählen, aufs Feld ziehen, loslassen</p></header>' +
+    '<header class="top"><h1>Tower Defense</h1></header>' +
     '<fieldset class="modes" id="tdMaps"><legend class="sr">Karte</legend></fieldset>' +
     '<fieldset class="modes c2" id="tdRun"><legend class="sr">Modus</legend></fieldset>' +
     '<fieldset class="modes c4" id="tdDiff"><legend class="sr">Schwierigkeit</legend></fieldset>' +
@@ -2449,7 +2434,7 @@
 
     // Dock: gewählter Turm (Werte und Knöpfe) oder Bauleiste mit Hinweis
     var t = S.selected;
-    if (cache.selShown !== !!t) { cache.selShown = !!t; D.sel.hidden = !t; D.hint.hidden = !!t; }
+    if (cache.selShown !== !!t) { cache.selShown = !!t; D.sel.hidden = !t; }
     if (t) {
       var def = TOWERS[t.type], st = def.lv[t.lv], uc = upgradeCost(t);
       var next = uc ? def.lv[t.lv + 1] : null;
@@ -2458,19 +2443,21 @@
       for (var p = 0; p < def.lv.length; p++) pips += '<i' + (p <= t.lv ? ' class="on"' : '') + '></i>';
       setHTML('ih', D.ih, esc(def.name) + '<span class="td-pips" title="Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + '">' + pips + '</span>');
       setHTML('ip', D.ip, towerPanel(t));
-      var gate = uc ? lvGate(t) : 0, locked = S.wave < gate;
-      setText('upTxt', D.up, !uc ? 'Höchste Stufe erreicht' : locked ? '🔒 Stufe ' + (t.lv + 2) + ' ab Welle ' + gate : '▲ Verbessern · ' + uc + ' Gold');
-      var upOff = !uc || locked || S.gold < uc;
+      setText('upTxt', D.up, uc ? '▲ Verbessern · ' + uc + ' Gold' : 'Höchste Stufe erreicht');
+      var upOff = !uc || S.gold < uc;
       if (cache.upOff !== upOff) { cache.upOff = upOff; D.up.disabled = upOff; }
       setText('sellTxt', D.sell, 'Verkaufen · +' + refundOf(t));
       setText('modeTxt', D.mode, 'Ziel: ' + TARGET_LABEL[t.mode]);
       var noMode = !!def.support;
       if (cache.noMode !== noMode) { cache.noMode = noMode; D.mode.hidden = noMode; }
     }
-    var a = S.armed ? TOWERS[S.armed] : null;
-    setHTML('hint', D.hint, a
-      ? '<b>' + esc(a.name) + '</b> · ' + esc(a.info) + ' (' + esc(towerTraits(S.armed, 0)) + '). ' + esc(statLine(S.armed, a.lv[0], null)) + ' Aufs Feld ziehen, Rechtsklick bricht ab.'
-      : 'Turm wählen, aufs Feld ziehen und loslassen. Einen gebauten Turm antippen, um ihn zu verbessern.');
+    // Info zum gewählten Bau-Turm (nur wenn einer gewählt ist und kein gebauter Turm offen ist)
+    var a = S.armed && !t ? TOWERS[S.armed] : null;
+    if (cache.hintShown !== !!a) { cache.hintShown = !!a; D.hint.hidden = !a; }
+    if (a) {
+      var tr = towerTraits(S.armed, 0);
+      setHTML('hint', D.hint, '<b>' + esc(a.name) + '</b> · ' + esc(a.info) + (tr ? ' (' + esc(tr) + ')' : '') + '. ' + esc(statLine(S.armed, a.lv[0], null)));
+    }
 
     // Wellen-Knopf
     var label, dis = false, nextTxt, left = S.queue.length + S.enemies.length;
@@ -2556,13 +2543,13 @@
     newGame();
     renderMapName();
     var intro = mapKey === 'zufall'
-      ? '„' + S.path.name + '“. Neue Karte mit 🎲 oder per Code laden.'
+      ? '„' + S.path.name + '“.'
       : MAPS[mapKey].text;
     var Dd = DIFFS[diffKey];
     var modeTxt = modeKey === 'kampagne'
       ? ' Kampagne: ' + Dd.rounds + ' Wellen, am Ende kommt der Titan. Sterne bisher: ' + starText(starsOf(mapKey, diffKey)) + '.'
       : ' Endlos: Die Wellen hören nie auf.';
-    showOv('Bereit?', intro + ' Stufe ' + Dd.name + '. ' + Dd.text + modeTxt + ' Die Basis hat ' + BASE_HP + ' Leben, jeder durchgekommene Gegner zieht sein restliches Leben ab. Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
+    showOv('Bereit?', intro + ' Stufe ' + Dd.name + '. ' + Dd.text + modeTxt + ' Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
     setLocked(false);
     cache = {};
@@ -2586,7 +2573,7 @@
     if (state === 'playing') {
       state = 'paused';
       D.pause.textContent = 'Weiter';
-      showOv('Pause', 'Leertaste oder Weiter drücken, um fortzufahren.', 'Weiter');
+      showOv('Pause', '', 'Weiter');
     } else if (state === 'paused') {
       state = 'playing';
       D.pause.textContent = 'Pause';
@@ -2678,20 +2665,6 @@
       var inp = list[i];
       inp.checked = inp.name === 'td-map' ? inp.value === mapKey : inp.name === 'td-run' ? inp.value === modeKey : inp.value === diffKey;
     }
-    labelDiffs();
-  }
-  // in der Kampagne steht unter jeder Stufe die Rundenzahl
-  function labelDiffs() {
-    var spans = D.diff.querySelectorAll('.mode span');
-    for (var i = 0; i < spans.length; i++) {
-      var Dd = DIFFS[DIFF_KEYS[i]];
-      spans[i].textContent = Dd.name;
-      if (modeKey === 'kampagne') {
-        var sm = document.createElement('small');
-        sm.textContent = Dd.rounds + ' Wellen';
-        spans[i].appendChild(sm);
-      }
-    }
   }
 
   function pauseForPanel() { if (state === 'playing') togglePause(); }
@@ -2772,7 +2745,6 @@
       if (state === 'ready' || state === 'over') toReady(false);
     });
 
-    labelDiffs();
 
     // Moduswahl: Kampagne oder Endlos
     D.run = q('tdRun');
@@ -2789,7 +2761,6 @@
       if (!e.target.checked) return;
       modeKey = e.target.value;
       A.lsSet('arcade-td-mode', modeKey);
-      labelDiffs();
       if (state === 'ready' || state === 'over') toReady(false);
     });
 
