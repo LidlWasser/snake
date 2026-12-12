@@ -635,7 +635,7 @@
     guard:    { name: 'Schildträger', hp: 50, speed: 0.9, gold: 12, pts: 26,  r: 0.31, color: '#4fa3ff', leak: 1,  cost: 3.5, gap: 1.2,  shape: 'round', skills: ['shield'], shieldPct: 0.8 },
     golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', skills: ['armor'] },
     phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', skills: ['fly', 'ghost'] },
-    boss:     { name: 'Koloss',    hp: 800, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] }
+    boss:     { name: 'Koloss',    hp: 480, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] }
   };
   // dunklere Umrissfarbe je Gegner
   (function () {
@@ -669,27 +669,30 @@
      jede höhere bringt eigene Gegner dazu. hp = Lebenszuwachs pro Welle. */
   var DIFFS = {
     leicht: {
-      name: 'Leicht', lives: 30, gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
+      name: 'Leicht', gold: 260, hp: 1.12, budget: 0.85, speed: 0.95, coins: 0.5, summon: false,
       unlock: { bug: 1, runner: 2, swarm: 4, tank: 8 },
-      text: 'Nur einfache Gegner, viel Leben und Gold. Münzen ×0,5.'
+      text: 'Nur einfache Gegner und viel Gold. Münzen ×0,5.'
     },
     normal: {
-      name: 'Normal', lives: 20, gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
+      name: 'Normal', gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
       unlock: { bug: 1, runner: 2, swarm: 4, tank: 6, splitter: 7, flyer: 9, frostling: 11, healer: 12, guard: 13 },
       text: 'Dazu Brüter, Flieger, Frostlinge, Heiler und Schildträger.'
     },
     schwer: {
-      name: 'Schwer', lives: 15, gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
+      name: 'Schwer', gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
       unlock: { bug: 1, runner: 2, swarm: 3, tank: 5, splitter: 6, flyer: 7, frostling: 7, stealth: 8, healer: 9, golem: 11, guard: 12 },
       text: 'Dazu Geister (nur mit Thermalsicht zu sehen) und gepanzerte Golems, der Koloss ruft Verstärkung. Münzen ×1,5.'
     },
     albtraum: {
-      name: 'Albtraum', lives: 10, gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
+      name: 'Albtraum', gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
       unlock: { bug: 1, runner: 1, swarm: 2, tank: 4, splitter: 4, flyer: 5, frostling: 5, stealth: 6, healer: 7, golem: 8, guard: 8, phantom: 12 },
-      text: 'Alle Gegner, dazu Phantome (fliegende Geister). Wenig Leben. Münzen ×2.'
+      text: 'Alle Gegner, dazu Phantome (fliegende Geister). Münzen ×2.'
     }
   };
   var DIFF_KEYS = ['leicht', 'normal', 'schwer', 'albtraum'];
+
+  // Lebenspunkte der Basis; ein durchgekommener Gegner zieht sein restliches Leben ab
+  var BASE_HP = 100;
 
   // die Wege sind auf dem 14er-Feld rund 1,5-mal so lang wie auf dem alten 10er-Feld;
   // etwas schnellere Gegner halten die Schwierigkeit ungefähr gleich
@@ -757,16 +760,21 @@
     return q.map(function (s) { return { t: s.t, at: s.at }; });
   }
 
-  function waveSummary(w) {
+  // Vorschau als Chips: Farbpunkt des Gegners, Name, Anzahl, Fähigkeit in Lila
+  var chipCache = {};
+  function waveChips(w) {
+    var key = S.diff + ':' + w;
+    if (chipCache[key]) return chipCache[key];
     var count = {}, order = [];
     makeWave(w, S.diff).forEach(function (s) {
       if (!count[s.t]) { count[s.t] = 0; order.push(s.t); }
       count[s.t]++;
     });
-    return order.map(function (t) {
+    return (chipCache[key] = order.map(function (t) {
       var a = abilityText(t);
-      return ENEMIES[t].name + ' ×' + count[t] + (a ? ' (' + a + ')' : '');
-    }).join(' · ');
+      return '<span class="td-chip"><i style="background:' + ENEMIES[t].color + '"></i>' + ENEMIES[t].name +
+        ' <b>×' + count[t] + '</b>' + (a ? ' <em>' + a + '</em>' : '') + '</span>';
+    }).join(''));
   }
 
   /* ---------- Zustand ---------- */
@@ -792,7 +800,7 @@
     var path = buildPath(mapKey), Dd = DIFFS[diffKey];
     S = {
       map: mapKey, path: path, diff: diffKey,
-      gold: Dd.gold, lives: Dd.lives, wave: 0, score: 0, kills: 0, bossKills: 0,
+      gold: Dd.gold, lives: BASE_HP, wave: 0, waveTotal: 0, score: 0, kills: 0, bossKills: 0,
       towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [], fires: [],
       queue: [], clock: 0, running: false, autoWait: 0, introduced: {},
       selected: null, armed: 'arrow', shake: 0, baseFlash: 0, time: 0
@@ -1006,6 +1014,7 @@
     if (state !== 'playing' || S.running) return;
     S.wave++;
     S.queue = makeWave(S.wave, S.diff);
+    S.waveTotal = S.queue.length;
     S.clock = 0;
     S.running = true;
     snd('tdWave');
@@ -1096,11 +1105,13 @@
 
   function leak(e) {
     e.dead = true;
-    S.lives = Math.max(0, S.lives - e.leak);
+    // Schaden an der Basis = Leben, das der Gegner noch hat
+    var dmg = Math.max(1, Math.ceil(e.hp));
+    S.lives = Math.max(0, S.lives - dmg);
     S.shake = 0.5;
     S.baseFlash = 0.5;
     var b = S.path.base;
-    popText(b.c + 0.5, b.r + 0.1, '−' + e.leak, '#ff5d73');
+    popText(b.c + 0.5, b.r + 0.1, '−' + dmg, '#ff5d73');
     snd('tdLeak');
     if (S.lives <= 0) finish();
   }
@@ -2081,44 +2092,68 @@
     '#game-td.playing .top,#game-td.playing #tdMaps,#game-td.playing #tdDiff{display:none}' +
     '.modes.c4{grid-template-columns:repeat(4,minmax(0,1fr))}' +
     '#tdDiff .mode span{min-height:38px;font-size:.875rem}' +
-    '.td-dock{display:grid;align-content:start;gap:8px;min-height:148px}' +
+    /* Karten: jede Gruppe hat ihren eigenen Kasten mit Überschrift */
+    '.td-card{display:grid;align-content:start;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:14px}' +
+    '.td-sec{display:flex;align-items:center;justify-content:space-between;gap:8px;font:700 .6875rem var(--font-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}' +
+    /* Statusleiste: Basis-Leben als Balken, Gold groß, Welle und Punkte klein */
+    '.td-hud{display:grid;gap:8px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:14px}' +
+    '.td-base{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px}' +
+    '.td-base .td-lbl{font:700 .6875rem var(--font-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}' +
+    '.td-bar{position:relative;height:12px;border-radius:6px;background:var(--bg);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}' +
+    '.td-bar i{position:absolute;inset:0 auto 0 0;width:100%;border-radius:6px;background:#46e36a;transition:width .25s,background-color .25s}' +
+    '.td-base b{font:700 1rem var(--font-mono);font-variant-numeric:tabular-nums;min-width:4.6em;text-align:right}' +
+    '.td-base b small{color:var(--muted);font-size:.75rem;font-weight:600}' +
+    '.td-base .hs-btn{min-height:32px;padding:0 10px;font-size:.8125rem}' +
+    '.td-base .hs-btn:disabled{opacity:.45;cursor:not-allowed}' +
+    '.td-res{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:8px}' +
+    '.td-res>div{display:grid;gap:1px;padding:6px 10px;border-radius:10px;background:var(--bg)}' +
+    '.td-res span{font:700 .625rem var(--font-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}' +
+    '.td-res b{font:700 1.125rem/1.15 var(--font-mono);font-variant-numeric:tabular-nums}' +
+    '.td-res .gold{background:rgba(255,184,77,.12);box-shadow:inset 0 0 0 1px rgba(255,184,77,.35)}' +
+    '.td-res .gold span,.td-res .gold b{color:var(--food)}.td-res .gold b{font-size:1.375rem}' +
+    /* Wellen-Kasten */
+    '.td-act{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px}' +
+    '.td-act .btn,.td-act .hs-btn{min-height:44px;padding:0 12px;white-space:nowrap}' +
+    '.td-act .btn{font-size:1rem;overflow:hidden;text-overflow:ellipsis}' +
+    '.td-act .hs-btn[aria-pressed=true]{background:var(--snake);color:var(--on-snake);border-color:transparent;font-weight:700}' +
+    '.td-prog{height:6px;border-radius:3px;background:var(--bg);overflow:hidden}.td-prog i{display:block;height:100%;width:0;background:var(--snake);transition:width .2s}' +
+    '.td-next{display:flex;flex-wrap:wrap;gap:4px 6px;min-height:1.6em;font-size:.8125rem;color:var(--muted)}' +
+    '.td-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px 2px 6px;border-radius:999px;background:var(--bg);color:var(--fg);white-space:nowrap}' +
+    '.td-chip i{width:9px;height:9px;border-radius:50%;flex:none}.td-chip b{font:700 .75rem var(--font-mono)}.td-chip em{font-style:normal;color:#b98cff;font-size:.75rem}' +
+    /* Bauleiste */
     '.td-build{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}' +
-    '.tw-btn span:not(.tw-cost){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem}' +
-    '.tw-btn{display:grid;justify-items:center;gap:1px;min-width:0;padding:7px 4px 6px;background:var(--surface);border:1px solid var(--line);border-radius:12px;color:var(--fg);font:500 .8125rem var(--font-display);cursor:pointer;touch-action:manipulation}' +
+    '.tw-btn span:not(.tw-cost){max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.6875rem}' +
+    '.tw-btn{display:grid;justify-items:center;gap:1px;min-width:0;padding:7px 2px 6px;background:var(--bg);border:1px solid var(--line);border-radius:12px;color:var(--fg);font:500 .8125rem var(--font-display);cursor:pointer;touch-action:manipulation}' +
     '.tw-btn:hover{border-color:var(--muted)}' +
-    '.tw-btn[aria-pressed=true]{border-color:var(--snake);box-shadow:inset 0 0 0 1px var(--snake)}' +
+    '.tw-btn[aria-pressed=true]{border-color:var(--snake);box-shadow:inset 0 0 0 1px var(--snake);background:rgba(61,219,192,.08)}' +
     '.tw-btn:focus-visible{outline:2px solid var(--fg);outline-offset:2px}' +
     '.tw-ico{width:44px;height:44px;display:block}' +
     '.tw-cost{font:700 .8125rem var(--font-mono);color:var(--food)}' +
-    '.tw-btn.poor .tw-cost{color:var(--tongue)}' +
+    '.tw-btn.poor{opacity:.55}.tw-btn.poor .tw-cost{color:var(--tongue)}' +
     '.td-hint{margin:0;min-height:2.8em;color:var(--muted);font-size:.8125rem;line-height:1.4}' +
-    '.td-sel{display:grid;align-content:start;gap:6px;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px}' +
-    '.td-sel-head{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
-    '.td-sel-head b{font:700 1rem var(--font-display)}' +
-    '.td-sel-head .hs-btn{min-height:34px;padding:0 10px;font-size:.8125rem}' +
-    '.td-sel-head b small{font:600 .75rem var(--font-mono);color:var(--muted);margin-left:6px}' +
-    '.td-info{display:grid;gap:8px;font-size:.8125rem;line-height:1.35}' +
+    '.td-hint b{color:var(--fg)}' +
+    /* gewählter Turm: farbiger Rand in Turmfarbe */
+    '.td-sel{border-color:var(--tc,var(--line));box-shadow:inset 3px 0 0 var(--tc,transparent)}' +
+    '.td-sel-head{display:flex;align-items:center;gap:8px}' +
+    '.td-sel-head b{flex:1;min-width:0;font:700 1.0625rem var(--font-display)}' +
+    '.td-pips{display:inline-flex;gap:3px;margin-left:8px;vertical-align:middle}.td-pips i{width:8px;height:8px;border-radius:50%;background:var(--line)}.td-pips i.on{background:var(--tc,var(--snake))}' +
+    '.td-x{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:1.1rem;cursor:pointer}.td-x:hover{background:var(--line);color:var(--fg)}' +
+    '.td-info{display:grid;gap:10px;font-size:.8125rem;line-height:1.35}' +
     '.td-tbl{display:grid;grid-template-columns:auto 1fr auto;column-gap:10px;row-gap:3px;align-items:baseline}' +
     '.td-tbl .k{color:var(--muted)}.td-tbl .v{font:600 .8125rem var(--font-mono);text-align:right}' +
     '.td-tbl .n{font:700 .8125rem var(--font-mono);color:#3fcf6a;min-width:4.2em}' +
     '.td-tbl .n.down{color:var(--tongue)}.td-tbl .n:empty{min-width:0}' +
-    '.td-sec{font:700 .6875rem var(--font-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}' +
+    '.td-info .td-sec{margin-bottom:4px}' +
     '.td-abl{display:grid;gap:3px}' +
     '.td-ab{display:flex;gap:6px;align-items:baseline}.td-ab b{font-weight:700;white-space:nowrap}.td-ab span{color:var(--muted)}' +
     '.td-ab.new b{color:#b98cff}.td-ab.new::before{content:"NEU";font:800 .625rem var(--font-display);color:#fff;background:#8a5cf0;border-radius:4px;padding:1px 4px;align-self:center}' +
     '.td-ab.off b{color:var(--muted);font-weight:500}' +
     '.td-sum{display:flex;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted)}.td-sum b{color:var(--fg);font-family:var(--font-mono)}' +
     '.td-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}' +
-    '.td-btns .btn{min-height:40px;padding:0 10px;font-size:.9375rem}' +
-    '.td-act{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px}' +
-    '.td-act .btn,.td-act .hs-btn{min-height:44px;padding:0 12px;white-space:nowrap}' +
-    '.td-act .btn{font-size:.9375rem;overflow:hidden;text-overflow:ellipsis}' +
-    '.td-act .hs-btn[aria-pressed=true]{background:var(--snake);color:var(--on-snake);border-color:transparent;font-weight:700}' +
-    '.td-act .hs-btn:disabled{opacity:.45;cursor:not-allowed}' +
-    '.td-next{margin:0;min-height:1.3em;color:var(--muted);font-size:.8125rem;text-align:center}' +
-    '#tdStats{grid-template-columns:.8fr .8fr 1.1fr 1.3fr}' +
-    '#tdStats .stat{padding:8px 10px}' +
-    '#tdStats .value{font-size:1.25rem}' +
+    '.td-btns .btn,.td-btns .hs-btn{min-height:40px;padding:0 10px;font-size:.9375rem}' +
+    '.td-btns #tdUp{grid-column:1/-1;min-height:44px}' +
+    '.td-btns #tdUp:disabled{opacity:.5;cursor:not-allowed}' +
+    '.td-btns #tdMode[hidden]+#tdSell{grid-column:1/-1}' +
     /* Kartenname mit Code unter dem Spielfeld */
     '.td-mapname{margin:-4px 0 0;color:var(--muted);font-size:.8125rem;text-align:center}' +
     '.td-mapname b{color:var(--fg);font-family:var(--font-display)}' +
@@ -2133,14 +2168,15 @@
     '#tdWrap{border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.35)}' +
     '#tdOv{gap:8px;padding:14px;overflow:auto;justify-content:safe center}' +
     '#tdOv .ov-text{max-width:36ch}' +
-    /* breiter Bildschirm: großes Spielfeld links, Bedienung rechts */
+    /* breiter Bildschirm: großes Spielfeld links, Bedienung rechts von oben nach unten:
+       Status, Welle, Bauen, gewählter Turm */
     '.app.wide-td{max-width:1180px}' +
     '@media (min-width:900px){' +
-      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board diff" "board stats" "board dock" "board act" "board next" "name .";column-gap:24px;align-items:start}' +
-      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdDiff{grid-area:diff}#tdStats{grid-area:stats}#tdDock{grid-area:dock}#game-td .td-act{grid-area:act}#tdNext{grid-area:next;text-align:left}' +
-      '#tdWrap{grid-area:board;width:100%;max-width:calc(100vh - 160px);justify-self:center}' +
+      '#game-td{grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:auto auto auto auto auto auto 1fr auto;grid-template-areas:"board top" "board maps" "board diff" "board hud" "board wave" "board dock" "board sel" "name .";column-gap:24px;align-items:start}' +
+      '#game-td>.top{grid-area:top}#tdMaps{grid-area:maps}#tdDiff{grid-area:diff}#tdHud{grid-area:hud}#tdWaveBox{grid-area:wave}#tdDock{grid-area:dock}#tdSel{grid-area:sel}' +
+      '#tdWrap{grid-area:board;width:100%;max-width:calc(100vh - 120px);justify-self:center}' +
       '#tdMapName{grid-area:name}' +
-      '#tdStats{grid-template-columns:1fr 1fr}' +
+      '#game-td.playing{grid-template-rows:auto auto auto 1fr auto;grid-template-areas:"board hud" "board wave" "board dock" "board sel" "name ."}' +
     '}'
   );
 
@@ -2148,11 +2184,16 @@
     '<header class="top"><h1>Tower Defense</h1><p class="sub">Turm wählen, aufs Feld ziehen, loslassen</p></header>' +
     '<fieldset class="modes" id="tdMaps"><legend class="sr">Karte</legend></fieldset>' +
     '<fieldset class="modes c4" id="tdDiff"><legend class="sr">Schwierigkeit</legend></fieldset>' +
-    '<section class="stats" id="tdStats" aria-label="Spielstand">' +
-      '<div class="stat"><span class="label">Welle</span><span class="value" id="tdWave">0</span></div>' +
-      '<div class="stat"><span class="label">Leben</span><span class="value" id="tdLives">20</span></div>' +
-      '<div class="stat"><span class="label">Gold</span><span class="value" id="tdGold">0</span></div>' +
-      '<div class="stat"><span class="label">Punkte</span><span class="value" id="tdScore">0</span></div>' +
+    '<section class="td-hud" id="tdHud" aria-label="Spielstand">' +
+      '<div class="td-base"><span class="td-lbl">Basis</span>' +
+        '<div class="td-bar" role="img" id="tdHpBox" aria-label="Leben der Basis"><i id="tdHpBar"></i></div>' +
+        '<b id="tdLives">100</b>' +
+        '<button class="hs-btn" id="tdPause" type="button" disabled>Pause</button></div>' +
+      '<div class="td-res">' +
+        '<div class="gold"><span>Gold</span><b id="tdGold">0</b></div>' +
+        '<div><span>Welle</span><b id="tdWave">0</b></div>' +
+        '<div><span>Punkte</span><b id="tdScore">0</b></div>' +
+      '</div>' +
     '</section>' +
     '<div class="board-wrap" id="tdWrap">' +
       '<canvas class="cv" id="tdCv" role="img" aria-label="Spielfeld mit 14 mal 14 Feldern"></canvas>' +
@@ -2166,22 +2207,26 @@
       '<button class="hs-btn" id="tdScores" type="button">Highscores</button></div>' +
     '</div>' +
     '<p class="td-mapname" id="tdMapName"></p>' +
-    '<div class="td-dock" id="tdDock">' +
-      '<div class="td-build" id="tdBuild"></div><p class="td-hint" id="tdHint"></p>' +
-      '<div class="td-sel" id="tdSel" hidden>' +
-        '<div class="td-sel-head"><b id="tdIH"></b><button class="hs-btn" id="tdMode" type="button" data-act="mode"></button></div>' +
-        '<div class="td-info" id="tdIP"></div>' +
-        '<div class="td-btns"><button class="btn" id="tdUp" type="button" data-act="up"></button>' +
-        '<button class="btn ghost" id="tdSell" type="button" data-act="sell"></button></div>' +
+    '<section class="td-card" id="tdWaveBox" aria-label="Wellen">' +
+      '<div class="td-act">' +
+        '<button class="btn" id="tdWaveBtn" type="button">▶ Welle 1</button>' +
+        '<button class="hs-btn" id="tdSpeed" type="button" aria-label="Spielgeschwindigkeit">×1</button>' +
+        '<button class="hs-btn" id="tdAuto" type="button" aria-pressed="false" aria-label="Wellen automatisch starten">Auto</button>' +
       '</div>' +
-    '</div>' +
-    '<div class="td-act">' +
-      '<button class="btn" id="tdWaveBtn" type="button">▶ Welle 1</button>' +
-      '<button class="hs-btn" id="tdSpeed" type="button" aria-label="Spielgeschwindigkeit">×1</button>' +
-      '<button class="hs-btn" id="tdAuto" type="button" aria-pressed="false" aria-label="Wellen automatisch starten">Auto</button>' +
-      '<button class="hs-btn" id="tdPause" type="button" disabled>Pause</button>' +
-    '</div>' +
-    '<p class="td-next" id="tdNext"></p>';
+      '<div class="td-prog" id="tdProg" hidden><i id="tdProgBar"></i></div>' +
+      '<div class="td-next" id="tdNext"></div>' +
+    '</section>' +
+    '<section class="td-card" id="tdDock" aria-label="Türme bauen">' +
+      '<div class="td-sec">Türme bauen</div>' +
+      '<div class="td-build" id="tdBuild"></div><p class="td-hint" id="tdHint"></p>' +
+    '</section>' +
+    '<section class="td-card td-sel" id="tdSel" hidden aria-label="Gewählter Turm">' +
+      '<div class="td-sel-head"><b id="tdIH"></b><button class="td-x" type="button" data-act="close" aria-label="Turm abwählen">✕</button></div>' +
+      '<div class="td-btns"><button class="btn" id="tdUp" type="button" data-act="up"></button>' +
+      '<button class="hs-btn" id="tdMode" type="button" data-act="mode"></button>' +
+      '<button class="hs-btn" id="tdSell" type="button" data-act="sell"></button></div>' +
+      '<div class="td-info" id="tdIP"></div>' +
+    '</section>';
 
   var cache = {};
   function setText(key, el, val) {
@@ -2240,9 +2285,16 @@
   function refreshUI() {
     if (!S) return;
     setText('wave', D.wave, S.wave);
-    setText('lives', D.lives, S.lives);
+    setHTML('lives', D.lives, Math.ceil(S.lives) + '<small> / ' + BASE_HP + '</small>');
     setText('gold', D.gold, S.gold);
     setText('score', D.score, S.score);
+    var hpf = Math.max(0, S.lives / BASE_HP);
+    if (cache.hpf !== hpf) {
+      cache.hpf = hpf;
+      D.hpBar.style.width = (hpf * 100) + '%';
+      D.hpBar.style.backgroundColor = hpf > 0.5 ? '#46e36a' : (hpf > 0.25 ? '#ffb84d' : '#ff5d73');
+      D.hpBox.setAttribute('aria-label', 'Basis ' + Math.ceil(S.lives) + ' von ' + BASE_HP + ' Leben');
+    }
 
     var i, b;
     for (i = 0; i < TOWER_KEYS.length; i++) {
@@ -2256,34 +2308,43 @@
 
     // Dock: gewählter Turm (Werte und Knöpfe) oder Bauleiste mit Hinweis
     var t = S.selected;
-    if (cache.selShown !== !!t) { cache.selShown = !!t; D.sel.hidden = !t; D.build.hidden = !!t; D.hint.hidden = !!t; }
+    if (cache.selShown !== !!t) { cache.selShown = !!t; D.sel.hidden = !t; D.hint.hidden = !!t; }
     if (t) {
       var def = TOWERS[t.type], st = def.lv[t.lv], uc = upgradeCost(t);
       var next = uc ? def.lv[t.lv + 1] : null;
-      setHTML('ih', D.ih, esc(def.name) + '<small>Stufe ' + (t.lv + 1) + '/' + def.lv.length + '</small>');
+      if (cache.tc !== def.color) { cache.tc = def.color; D.sel.style.setProperty('--tc', def.color); }
+      var pips = '';
+      for (var p = 0; p < def.lv.length; p++) pips += '<i' + (p <= t.lv ? ' class="on"' : '') + '></i>';
+      setHTML('ih', D.ih, esc(def.name) + '<span class="td-pips" title="Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + '">' + pips + '</span>');
       setHTML('ip', D.ip, towerPanel(t));
-      setText('upTxt', D.up, uc ? 'Verbessern · ' + uc : 'Höchste Stufe');
+      setText('upTxt', D.up, uc ? '▲ Verbessern · ' + uc + ' Gold' : 'Höchste Stufe erreicht');
       var upOff = !uc || S.gold < uc;
       if (cache.upOff !== upOff) { cache.upOff = upOff; D.up.disabled = upOff; }
       setText('sellTxt', D.sell, 'Verkaufen · +' + refundOf(t));
       setText('modeTxt', D.mode, 'Ziel: ' + TARGET_LABEL[t.mode]);
       var noMode = !!def.support;
       if (cache.noMode !== noMode) { cache.noMode = noMode; D.mode.hidden = noMode; }
-    } else {
-      var a = S.armed ? TOWERS[S.armed] : null;
-      setText('hint', D.hint, a
-        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + ' (' + towerTraits(S.armed, 0) + '). ' + statLine(S.armed, a.lv[0], null) + ' Rechtsklick bricht ab.'
-        : 'Wähle einen Turm, drück aufs Spielfeld, zieh ihn an eine freie Stelle neben dem Weg und lass los. Tippe auf einen Turm, um ihn zu verbessern.');
     }
+    var a = S.armed ? TOWERS[S.armed] : null;
+    setHTML('hint', D.hint, a
+      ? '<b>' + esc(a.name) + '</b> · ' + esc(a.info) + ' (' + esc(towerTraits(S.armed, 0)) + '). ' + esc(statLine(S.armed, a.lv[0], null)) + ' Aufs Feld ziehen, Rechtsklick bricht ab.'
+      : 'Turm wählen, aufs Feld ziehen und loslassen. Einen gebauten Turm antippen, um ihn zu verbessern.');
 
     // Wellen-Knopf
-    var label, dis = false, nextTxt = '';
-    if (state !== 'playing') { label = '▶ Welle ' + (S.wave + 1); dis = true; }
-    else if (S.running) { label = 'Welle ' + S.wave + ' läuft'; dis = true; nextTxt = (S.queue.length + S.enemies.length) + ' Gegner übrig'; }
-    else { label = '▶ Welle ' + (S.wave + 1); nextTxt = 'Als Nächstes: ' + waveSummary(S.wave + 1); }
+    var label, dis = false, nextTxt, left = S.queue.length + S.enemies.length;
+    if (state !== 'playing') { label = '▶ Welle ' + (S.wave + 1) + ' starten'; dis = true; }
+    else if (S.running) { label = 'Welle ' + S.wave + ' läuft …'; dis = true; }
+    else label = '▶ Welle ' + (S.wave + 1) + ' starten';
+    if (S.running) nextTxt = '<span>Noch ' + left + ' Gegner</span>';
+    else nextTxt = '<span>Als Nächstes:</span>' + waveChips(S.wave + 1);
     setText('waveBtn', D.waveBtn, label);
     if (cache.waveDis !== dis) { cache.waveDis = dis; D.waveBtn.disabled = dis; }
-    setText('next', D.next, nextTxt);
+    setHTML('next', D.next, nextTxt);
+    if (cache.prog !== S.running) { cache.prog = S.running; D.prog.hidden = !S.running; }
+    if (S.running) {
+      var pf = Math.round(100 * (1 - left / Math.max(left, S.waveTotal || 1)));
+      if (cache.pf !== pf) { cache.pf = pf; D.progBar.style.width = pf + '%'; }
+    }
   }
 
   function statLine(type, st, next) {
@@ -2352,7 +2413,7 @@
       ? '„' + S.path.name + '“. Neue Karte mit 🎲 oder per Code laden.'
       : MAPS[mapKey].text;
     var Dd = DIFFS[diffKey];
-    showOv('Bereit?', intro + ' Stufe ' + Dd.name + ': ' + Dd.lives + ' Leben. ' + Dd.text + ' Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
+    showOv('Bereit?', intro + ' Stufe ' + Dd.name + '. ' + Dd.text + ' Die Basis hat ' + BASE_HP + ' Leben, jeder durchgekommene Gegner zieht sein restliches Leben ab.' + ' Rekord: ' + (bestScore() || '–') + '.', 'Spiel starten');
     D.pause.disabled = true;
     setLocked(false);
     cache = {};
@@ -2451,7 +2512,7 @@
     root.innerHTML = HTML;
     var q = function (id) { return root.querySelector('#' + id); };
     D.root = root;
-    D.maps = q('tdMaps'); D.wave = q('tdWave'); D.lives = q('tdLives'); D.gold = q('tdGold'); D.score = q('tdScore');
+    D.maps = q('tdMaps'); D.wave = q('tdWave'); D.lives = q('tdLives'); D.hpBar = q('tdHpBar'); D.hpBox = q('tdHpBox'); D.prog = q('tdProg'); D.progBar = q('tdProgBar'); D.gold = q('tdGold'); D.score = q('tdScore');
     D.ov = q('tdOv'); D.ovTitle = q('tdOvTitle'); D.ovText = q('tdOvText'); D.ovBtn = q('tdOvBtn');
     D.sel = q('tdSel'); D.ih = q('tdIH'); D.ip = q('tdIP'); D.hint = q('tdHint');
     D.up = q('tdUp'); D.sell = q('tdSell'); D.mode = q('tdMode'); D.waveBtn = q('tdWaveBtn'); D.next = q('tdNext');
@@ -2523,7 +2584,8 @@
       var b = e.target.closest && e.target.closest('button[data-act]');
       if (!b || !S || !S.selected || state !== 'playing') return;
       var act = b.getAttribute('data-act');
-      if (act === 'up') upgrade(S.selected);
+      if (act === 'close') S.selected = null;
+      else if (act === 'up') upgrade(S.selected);
       else if (act === 'sell') sell(S.selected);
       else if (act === 'mode') S.selected.mode = TARGETS[(TARGETS.indexOf(S.selected.mode) + 1) % TARGETS.length];
     });
