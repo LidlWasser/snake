@@ -534,23 +534,50 @@
     frost: {
       name: 'Frostturm', short: 'Frost', color: '#8ceeff', cost: 75, info: 'Bremst Gegner aus', dmgType: 'normal',
       lv: [
-        { dmg: 3, rate: 0.85, range: 2.1, slow: 0.45, slowT: 1.5 },
-        { dmg: 5, rate: 0.75, range: 2.3, slow: 0.55, slowT: 2.0, cost: 60, gain: 'Bremst stärker und länger, mehr Reichweite' },
-        { dmg: 7, rate: 1.2, range: 2.4, slow: 0.6, slowT: 2.2, cost: 130, nova: true, gain: 'Frostwelle: bremst alle Gegner in Reichweite auf einmal – auch gepanzerte' }
+        { dmg: 3, rate: 0.9, range: 2.0, slow: 0.35, slowT: 1.2 },
+        { dmg: 5, rate: 0.8, range: 2.2, slow: 0.45, slowT: 1.5, cost: 60, gain: 'Bremst stärker und länger, mehr Reichweite' },
+        { dmg: 6, rate: 2.0, range: 2.2, slow: 0.4, slowT: 1.1, cost: 130, nova: true, gain: 'Frostwelle: bremst alle Gegner in Reichweite auf einmal – auch gepanzerte' }
       ]
     },
     sniper: {
-      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark. Nur auf Hügeln', dmgType: 'normal', hill: true, thermal: true,
+      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 180, info: 'Weit und stark, aber teuer. Nur auf Hügeln', dmgType: 'normal', hill: true,
       lv: [
-        { dmg: 55, rate: 2.0, range: 4.2 },
-        { dmg: 95, rate: 1.8, range: 4.7, cost: 120, gain: 'Mehr Schaden und Reichweite' },
-        { dmg: 140, rate: 1.4, range: 5.0, cost: 170, gain: 'Lädt schneller nach, mehr Schaden' },
-        { dmg: 200, rate: 1.4, range: 5.3, cost: 240, blast: true, gain: 'Sprenggeschosse: trifft auch gepanzerte Gegner' }
+        { dmg: 55, rate: 2.2, range: 4.0 },
+        { dmg: 90, rate: 2.0, range: 4.4, cost: 160, gain: 'Mehr Schaden und Reichweite' },
+        { dmg: 130, rate: 1.7, range: 4.7, cost: 230, gain: 'Lädt schneller nach, mehr Schaden' },
+        { dmg: 180, rate: 1.7, range: 5.0, cost: 320, blast: true, gain: 'Sprenggeschosse: trifft auch gepanzerte Gegner' }
       ]
     }
   };
   var TOWER_KEYS = ['arrow', 'cannon', 'frost', 'sniper'];
   TOWER_KEYS.forEach(function (k) { if (TOWERS[k].hill) TOWERS[k].air = true; });
+  // Fähigkeiten für das Turm-Menü (Name + Erklärung)
+  var ABIL = {
+    air:     { name: 'Luftabwehr',      text: 'trifft auch Flieger' },
+    ground:  { name: 'Nur Boden',       text: 'trifft keine Flieger' },
+    blast:   { name: 'Explosiv',        text: 'schadet auch Gepanzerten' },
+    thermal: { name: 'Thermalsicht',    text: 'sieht und trifft Geister' },
+    pierce:  { name: 'Durchschuss',     text: 'trifft auch den Gegner dahinter' },
+    burn:    { name: 'Brandbombe',      text: 'hinterlässt kurz eine Feuerfläche' },
+    nova:    { name: 'Frostwelle',      text: 'bremst alle Gegner in Reichweite, auch gepanzerte' },
+    splash:  { name: 'Flächenschaden',  text: 'die Explosion trifft mehrere Gegner' },
+    slow:    { name: 'Verlangsamen',    text: 'bremst getroffene Gegner' },
+    hill:    { name: 'Hügel-Truppe',    text: 'steht nur auf Hügeln' }
+  };
+  // Liste der Fähigkeiten eines Turms auf einer Stufe
+  function towerAbils(type, lv) {
+    var d = TOWERS[type], st = d.lv[lv], a = [];
+    a.push(d.air ? 'air' : 'ground');
+    if (d.hill) a.push('hill');
+    if (st.splash) a.push('splash');
+    if (st.slow && !st.nova) a.push('slow');
+    if (d.dmgType === 'blast' || st.blast) a.push('blast');
+    if (d.thermal || st.thermal) a.push('thermal');
+    if (st.pierce) a.push('pierce');
+    if (st.burn) a.push('burn');
+    if (st.nova) a.push('nova');
+    return a;
+  }
   // was ein Turm auf einer Stufe kann, als kurzer Text für die Info-Zeile
   function towerTraits(type, lv) {
     var d = TOWERS[type], st = d.lv[lv || 0], a = [];
@@ -881,7 +908,7 @@
     if (S.gold < def.cost) { popText(x, y - 0.2, 'Zu wenig Gold', '#ff5d73'); snd('tdNo'); return false; }
     S.gold -= def.cost;
     x = Math.round(x * 100) / 100; y = Math.round(y * 100) / 100;
-    var t = { id: ++uid, x: x, y: y, type: type, lv: 0, cd: 0.25, mode: 'first', ang: -Math.PI / 2, spent: def.cost, age: 0, recoil: 0 };
+    var t = { id: ++uid, x: x, y: y, type: type, lv: 0, cd: 0.25, mode: 'first', ang: -Math.PI / 2, spent: def.cost, age: 0, recoil: 0, dmgDone: 0, kills: 0 };
     S.towers.push(t);
     pulse(t.x, t.y, def.lv[0].range, 0.9, def.color);
     puff(t.x, t.y, def.color, 8);
@@ -996,15 +1023,17 @@
   }
 
   // blast = Explosions-/Chemieschaden; gepanzerte Gegner nehmen nur den
-  function hit(e, dmg, blast) {
+  // src = Turm, der den Schaden verursacht (für Gesamtschaden und Besiegte im Turm-Menü)
+  function hit(e, dmg, blast, src) {
     if (e.dead) return;
     if (e.armor && !blast) {
       if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'prallt ab', '#c8ccd2'); e.immT = 1.2; }
       return;
     }
+    if (src) src.dmgDone = (src.dmgDone || 0) + Math.min(dmg, Math.max(0, e.hp));
     e.hp -= dmg;
     e.flash = 0.1;
-    if (e.hp <= 0) kill(e);
+    if (e.hp <= 0) { kill(e); if (src) src.kills = (src.kills || 0) + 1; }
   }
 
   function kill(e) {
@@ -1076,15 +1105,15 @@
     } else if (t.type === 'frost' && st.nova) {
       frostNova(t, st);
     } else if (t.type === 'frost') {
-      S.shots.push({ k: 'frost', x: ox, y: oy, target: e, lx: e.x, ly: e.y, dmg: st.dmg, v: 8, slow: st.slow, slowT: st.slowT, color: def.color });
+      S.shots.push({ k: 'frost', x: ox, y: oy, target: e, lx: e.x, ly: e.y, dmg: st.dmg, v: 8, slow: st.slow, slowT: st.slowT, color: def.color, tower: t });
     } else if (t.type === 'cannon') {
       var dx = e.x - ox, dy = e.y - oy;
       var tt = Math.sqrt(dx * dx + dy * dy) / 6;
       var sp = e.speed * (e.slowT > 0 ? 1 - e.slowF : 1);
       var fut = posAt(e.path, Math.min(e.path.total, e.d + sp * tt), {});
-      S.shots.push({ k: 'shell', x: ox, y: oy, tx: fut.x, ty: fut.y, dmg: st.dmg, splash: st.splash, v: 6, color: def.color, burn: st.burn || null });
+      S.shots.push({ k: 'shell', x: ox, y: oy, tx: fut.x, ty: fut.y, dmg: st.dmg, splash: st.splash, v: 6, color: def.color, burn: st.burn || null, tower: t });
     } else {
-      hit(e, st.dmg, !!st.blast);
+      hit(e, st.dmg, !!st.blast, t);
       S.beams.push({ x1: ox, y1: oy, x2: e.x, y2: e.y, life: 0.16, color: def.color });
     }
   }
@@ -1097,7 +1126,7 @@
       if (e.dead || !canReach(t, e) || !canSee(t, e)) continue;
       var dx = e.x - t.x, dy = e.y - t.y, lim = st.range + e.r;
       if (dx * dx + dy * dy > lim * lim) continue;
-      if (canHurt(t, e)) hit(e, st.dmg);
+      if (canHurt(t, e)) hit(e, st.dmg, false, t);
       if (!e.dead) chill(e, st.slow, st.slowT);
     }
     pulse(t.x, t.y, st.range, 0.45, TOWERS.frost.color, true);
@@ -1117,7 +1146,7 @@
     }
     if (!best) return;
     S.beams.push({ x1: from.x, y1: from.y, x2: best.x, y2: best.y, life: 0.12, color: s.color });
-    hit(best, s.dmg);
+    hit(best, s.dmg, false, s.tower);
   }
 
   // Explosion am Boden: trifft alles in der Nähe außer Fliegern, zählt als Explosionsschaden
@@ -1127,10 +1156,10 @@
       var e = S.enemies[i];
       if (e.dead || e.fly) continue;
       var dx = e.x - s.tx, dy = e.y - s.ty, lim = s.splash + e.r;
-      if (dx * dx + dy * dy <= lim * lim) hit(e, s.dmg, true);
+      if (dx * dx + dy * dy <= lim * lim) hit(e, s.dmg, true, s.tower);
     }
     pulse(s.tx, s.ty, s.splash, 0.35, s.color, true);
-    if (s.burn) S.fires.push({ x: s.tx, y: s.ty, r: s.burn.r, dps: s.burn.dps, life: s.burn.t, max: s.burn.t, seed: Math.random() * 10 });
+    if (s.burn) S.fires.push({ tower: s.tower, x: s.tx, y: s.ty, r: s.burn.r, dps: s.burn.dps, life: s.burn.t, max: s.burn.t, seed: Math.random() * 10 });
     snd('tdBoom');
     puff(s.tx, s.ty, s.color, 10, 2.2);
   }
@@ -1230,7 +1259,7 @@
       if (dist <= mv + 0.05) {
         if (s.k === 'shell') explode(s);
         else if (!gone) {
-          hit(s.target, s.dmg);
+          hit(s.target, s.dmg, false, s.tower);
           if (s.pierce) pierceNext(s, s.target);
           if (s.k === 'frost' && !s.target.dead) chill(s.target, s.slow, s.slowT);
           puff(tx, ty, s.color, 3, 1.2);
@@ -1251,7 +1280,7 @@
         e = S.enemies[fI];
         if (e.dead || e.fly) continue;
         var fx = e.x - s.x, fy = e.y - s.y, fl = s.r + e.r * 0.5;
-        if (fx * fx + fy * fy <= fl * fl) hit(e, s.dps * dt, true);
+        if (fx * fx + fy * fy <= fl * fl) hit(e, s.dps * dt, true, s.tower);
       }
     }
 
@@ -1947,7 +1976,18 @@
     '.td-sel-head{display:flex;align-items:center;justify-content:space-between;gap:8px}' +
     '.td-sel-head b{font:700 1rem var(--font-display)}' +
     '.td-sel-head .hs-btn{min-height:34px;padding:0 10px;font-size:.8125rem}' +
-    '.td-sel p{margin:0;min-height:2.8em;color:var(--muted);font-size:.8125rem;line-height:1.4}' +
+    '.td-sel-head b small{font:600 .75rem var(--font-mono);color:var(--muted);margin-left:6px}' +
+    '.td-info{display:grid;gap:8px;font-size:.8125rem;line-height:1.35}' +
+    '.td-tbl{display:grid;grid-template-columns:auto 1fr auto;column-gap:10px;row-gap:3px;align-items:baseline}' +
+    '.td-tbl .k{color:var(--muted)}.td-tbl .v{font:600 .8125rem var(--font-mono);text-align:right}' +
+    '.td-tbl .n{font:700 .8125rem var(--font-mono);color:#3fcf6a;min-width:4.2em}' +
+    '.td-tbl .n.down{color:var(--tongue)}.td-tbl .n:empty{min-width:0}' +
+    '.td-sec{font:700 .6875rem var(--font-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}' +
+    '.td-abl{display:grid;gap:3px}' +
+    '.td-ab{display:flex;gap:6px;align-items:baseline}.td-ab b{font-weight:700;white-space:nowrap}.td-ab span{color:var(--muted)}' +
+    '.td-ab.new b{color:#b98cff}.td-ab.new::before{content:"NEU";font:800 .625rem var(--font-display);color:#fff;background:#8a5cf0;border-radius:4px;padding:1px 4px;align-self:center}' +
+    '.td-ab.off b{color:var(--muted);font-weight:500}' +
+    '.td-sum{display:flex;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--line);color:var(--muted)}.td-sum b{color:var(--fg);font-family:var(--font-mono)}' +
     '.td-btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}' +
     '.td-btns .btn{min-height:40px;padding:0 10px;font-size:.9375rem}' +
     '.td-act{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px}' +
@@ -2010,7 +2050,7 @@
       '<div class="td-build" id="tdBuild"></div><p class="td-hint" id="tdHint"></p>' +
       '<div class="td-sel" id="tdSel" hidden>' +
         '<div class="td-sel-head"><b id="tdIH"></b><button class="hs-btn" id="tdMode" type="button" data-act="mode"></button></div>' +
-        '<p id="tdIP"></p>' +
+        '<div class="td-info" id="tdIP"></div>' +
         '<div class="td-btns"><button class="btn" id="tdUp" type="button" data-act="up"></button>' +
         '<button class="btn ghost" id="tdSell" type="button" data-act="sell"></button></div>' +
       '</div>' +
@@ -2026,6 +2066,49 @@
   var cache = {};
   function setText(key, el, val) {
     if (cache[key] !== val) { cache[key] = val; el.textContent = val; }
+  }
+  function setHTML(key, el, val) {
+    if (cache[key] !== val) { cache[key] = val; el.innerHTML = val; }
+  }
+  function esc(x) { return String(x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  /* Turm-Menü: Werte untereinander (grün = wird durch das nächste Upgrade besser),
+     Fähigkeiten (lila „NEU“ = kommt mit dem nächsten Upgrade) und Bilanz des Turms */
+  function towerPanel(t) {
+    var def = TOWERS[t.type], st = def.lv[t.lv], nx = def.lv[t.lv + 1] || null;
+    var rows = [];
+    function row(label, cur, nxt, fmt, lowerIsBetter) {
+      if (cur == null && nxt == null) return;
+      var c = cur == null ? '–' : fmt(cur), n = '';
+      if (nx && nxt != null && fmt(nxt) !== c) {
+        var better = lowerIsBetter ? nxt < (cur || Infinity) : nxt > (cur || 0);
+        n = '<span class="n' + (better ? '' : ' down') + '">→ ' + fmt(nxt) + '</span>';
+      } else n = '<span class="n"></span>';
+      rows.push('<span class="k">' + label + '</span><span class="v">' + c + '</span>' + n);
+    }
+    function f0(v) { return String(Math.round(v)); }
+    function f1(v) { return v.toFixed(1); }
+    function pct(v) { return Math.round(v * 100) + ' %'; }
+    function sec(v) { return v.toFixed(1) + ' s'; }
+    row('Schaden', st.dmg, nx && nx.dmg, f0);
+    row('Schüsse/s', 1 / st.rate, nx && 1 / nx.rate, f1);
+    row('Schaden/s', st.dmg / st.rate, nx && nx.dmg / nx.rate, f0);
+    row('Reichweite', st.range, nx && nx.range, f1);
+    if (st.splash) row('Explosion', st.splash, nx && nx.splash, function (v) { return v.toFixed(2); });
+    if (st.slow) { row('Bremst', st.slow, nx && nx.slow, pct); row('Bremsdauer', st.slowT, nx && nx.slowT, sec); }
+    if (st.burn || (nx && nx.burn)) row('Feuer/s', st.burn ? st.burn.dps : null, nx && nx.burn ? nx.burn.dps : null, f0);
+    var have = towerAbils(t.type, t.lv), next = nx ? towerAbils(t.type, t.lv + 1) : have;
+    var ab = have.map(function (k) { return '<div class="td-ab"><b>' + ABIL[k].name + '</b><span>' + ABIL[k].text + '</span></div>'; });
+    next.forEach(function (k) { if (have.indexOf(k) < 0) ab.push('<div class="td-ab new"><b>' + ABIL[k].name + '</b><span>' + ABIL[k].text + '</span></div>'); });
+    // Fähigkeiten, die erst auf späteren Stufen kommen (ausgegraut)
+    for (var L = t.lv + 2; L < def.lv.length; L++) {
+      towerAbils(t.type, L).forEach(function (k) {
+        if (next.indexOf(k) < 0 && ab.join('').indexOf('>' + ABIL[k].name + '<') < 0) ab.push('<div class="td-ab off"><b>' + ABIL[k].name + '</b><span>ab Stufe ' + (L + 1) + '</span></div>');
+      });
+    }
+    return '<div><div class="td-sec">Werte' + (nx ? ' · nächste Stufe' : '') + '</div><div class="td-tbl">' + rows.join('') + '</div></div>' +
+      '<div><div class="td-sec">Fähigkeiten</div><div class="td-abl">' + ab.join('') + '</div></div>' +
+      '<div class="td-sum"><span>Gesamtschaden <b>' + Math.round(t.dmgDone || 0) + '</b></span><span>Besiegt <b>' + (t.kills || 0) + '</b></span></div>';
   }
 
   function refreshUI() {
@@ -2051,8 +2134,8 @@
     if (t) {
       var def = TOWERS[t.type], st = def.lv[t.lv], uc = upgradeCost(t);
       var next = uc ? def.lv[t.lv + 1] : null;
-      setText('ih', D.ih, def.name + ' · Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + ' · ' + towerTraits(t.type, t.lv));
-      setText('ip', D.ip, statLine(t.type, st, next) + (next ? ' Nächste Stufe: ' + next.gain + '.' : ''));
+      setHTML('ih', D.ih, esc(def.name) + '<small>Stufe ' + (t.lv + 1) + '/' + def.lv.length + '</small>');
+      setHTML('ip', D.ip, towerPanel(t));
       setText('upTxt', D.up, uc ? 'Verbessern · ' + uc : 'Höchste Stufe');
       var upOff = !uc || S.gold < uc;
       if (cache.upOff !== upOff) { cache.upOff = upOff; D.up.disabled = upOff; }
@@ -2061,7 +2144,7 @@
     } else {
       var a = S.armed ? TOWERS[S.armed] : null;
       setText('hint', D.hint, a
-        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + ' (' + towerTraits(S.armed, 0) + '). ' + statLine(S.armed, a.lv[0], null)
+        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + ' (' + towerTraits(S.armed, 0) + '). ' + statLine(S.armed, a.lv[0], null) + ' Rechtsklick bricht ab.'
         : 'Wähle einen Turm, drück aufs Spielfeld, zieh ihn an eine freie Stelle neben dem Weg und lass los. Tippe auf einen Turm, um ihn zu verbessern.');
     }
 
@@ -2361,9 +2444,18 @@
     // Eingabe auf dem Spielfeld: Turm antippen = auswählen; mit gewähltem Bau-Turm drücken,
     // an die gewünschte Stelle ziehen und loslassen = bauen
     var placing = null;
+    // Rechtsklick beendet den Bau-Modus (statt zu bauen)
+    function cancelBuild() {
+      placing = null; hover = null;
+      if (S) S.armed = null;
+    }
+    wrap.addEventListener('contextmenu', function (e) {
+      if (S && state === 'playing') e.preventDefault();
+    });
     wrap.addEventListener('pointerdown', function (e) {
       if (!S || state !== 'playing') return;
       if (e.target.closest && e.target.closest('.overlay')) return;
+      if (e.button === 2) { cancelBuild(); return; }
       var raw = pointAt({ clientX: e.clientX, clientY: e.clientY, pointerType: 'mouse' });
       if (raw.x < 0 || raw.y < 0 || raw.x > N || raw.y > N) return;
       if (tapTower(raw.x, raw.y)) return;
@@ -2376,6 +2468,7 @@
       try { wrap.setPointerCapture(e.pointerId); } catch (err) { /* not available: moves still arrive while over the board */ }
     });
     wrap.addEventListener('pointermove', function (e) {
+      if (placing === e.pointerId && (e.buttons & 2)) { cancelBuild(); return; } // Rechtsklick während des Ziehens
       if (placing === e.pointerId || e.pointerType === 'mouse') hover = pointAt(e);
       if (e.pointerType === 'mouse') peek = pointAt({ clientX: e.clientX, clientY: e.clientY, pointerType: 'mouse' });
     });
