@@ -720,6 +720,8 @@
   var autoOn = false;
   var uid = 0;
   var hover = null;
+  var peek = null;     // Mausposition über dem Feld (für die Gegner-Info beim Überfahren)
+  var inspect = null;  // angetippter Gegner, dessen Info stehen bleibt
   var D = {};                 // Verweise auf Bedienelemente
   var cv, ctx, wrap;
   var raf = 0, lastT = 0, acc = 0, active = false;
@@ -741,19 +743,43 @@
   /* Bauregeln. Türme stehen frei: im Feld, nicht auf dem Weg, nicht auf der Basis, nicht auf einem
      anderen Turm, nicht auf einem Hindernis oder im Wasser. Hügel sind Flächen nur für Hügel-Truppen
      (TOWERS[..].hill, z. B. der Sniper): dort frei platzierbar, auch mehrere; alle anderen nie. */
-  var HILL_MARGIN = 0.28;     // so weit muss eine Hügel-Truppe vom Rand der Fläche wegbleiben
+  /* Die erlaubte Fläche folgt genau der gezeichneten Hügelform (siehe hillShape: Kreise um jedes
+     Hügelfeld plus Verbindungsstücke), nur um HILL_MARGIN nach innen geschrumpft. Dadurch kann man
+     Hügel-Truppen überall dort hinstellen, wo der Hügel zu sehen ist – ohne Raster. */
+  var HILL_MARGIN = 0.12;     // so weit muss die Turmmitte vom gezeichneten Hügelrand wegbleiben
+  var HILL_RR = 0.5 + 0.05 - HILL_MARGIN;
 
-  // Hügelfläche unter dem Punkt (mit Mindestabstand zum Rand), sonst null
-  function hillOn(x, y, margin) {
-    var hs = S.path.terrain.hills, c = Math.floor(x), r = Math.floor(y), fx = x - c, fy = y - r;
+  // Teilformen einer Hügelfläche: Kreise ('c') und Rechtecke ('r'), wie beim Zeichnen
+  function hillParts(h, rr) {
+    if (h.parts && h.partsRR === rr) return h.parts;
+    var out = [];
+    for (var k = 0; k < h.cells.length; k++) {
+      var c = h.cells[k][0], r = h.cells[k][1], cx = c + 0.5, cy = r + 0.5;
+      out.push({ k: 'c', x: cx, y: cy, rr: rr });
+      if (h.set[(c + 1) + ',' + r]) out.push({ k: 'r', x0: cx, x1: cx + 1, y0: cy - rr, y1: cy + rr });
+      if (h.set[c + ',' + (r + 1)]) out.push({ k: 'r', x0: cx - rr, x1: cx + rr, y0: cy, y1: cy + 1 });
+      if (h.set[(c + 1) + ',' + r] && h.set[c + ',' + (r + 1)] && h.set[(c + 1) + ',' + (r + 1)]) out.push({ k: 'r', x0: cx, x1: cx + 1, y0: cy, y1: cy + 1 });
+    }
+    h.parts = out; h.partsRR = rr;
+    return out;
+  }
+  // nächster Punkt einer Teilform zu (x, y) und der Abstand dorthin (0 = innen)
+  function partNearest(p, x, y) {
+    if (p.k === 'c') {
+      var dx = x - p.x, dy = y - p.y, d = Math.sqrt(dx * dx + dy * dy);
+      if (d <= p.rr) return { d: 0, x: x, y: y };
+      return { d: d - p.rr, x: p.x + dx / d * p.rr * 0.999, y: p.y + dy / d * p.rr * 0.999 };
+    }
+    var nx = Math.min(p.x1, Math.max(p.x0, x)), ny = Math.min(p.y1, Math.max(p.y0, y));
+    var ex = x - nx, ey = y - ny;
+    return { d: Math.sqrt(ex * ex + ey * ey), x: nx, y: ny };
+  }
+  // Hügelfläche unter dem Punkt (mit Abstand zum Rand), sonst null
+  function hillOn(x, y) {
+    var hs = S.path.terrain.hills;
     for (var i = 0; i < hs.length; i++) {
-      var s = hs[i].set;
-      if (!s[c + ',' + r]) continue;
-      var L = fx < margin, R = fx > 1 - margin, U = fy < margin, D = fy > 1 - margin;
-      if ((L && !s[(c - 1) + ',' + r]) || (R && !s[(c + 1) + ',' + r]) || (U && !s[c + ',' + (r - 1)]) || (D && !s[c + ',' + (r + 1)])) return null;
-      if ((L && U && !s[(c - 1) + ',' + (r - 1)]) || (R && U && !s[(c + 1) + ',' + (r - 1)]) ||
-          (L && D && !s[(c - 1) + ',' + (r + 1)]) || (R && D && !s[(c + 1) + ',' + (r + 1)])) return null;
-      return hs[i];
+      var ps = hillParts(hs[i], HILL_RR);
+      for (var k = 0; k < ps.length; k++) if (partNearest(ps[k], x, y).d === 0) return hs[i];
     }
     return null;
   }
@@ -769,18 +795,26 @@
     }
     return { d: best, cell: cell };
   }
-  // wo ein Turm dieses Typs landen würde: knapp neben einem Hügel rasten Hügel-Truppen auf dem nächsten Hügelfeld ein
+  // wo ein Turm dieses Typs landen würde: knapp neben einem Hügel rutschen Hügel-Truppen
+  // auf den nächstgelegenen erlaubten Punkt (nicht auf die Feldmitte)
   function snapFor(type, x, y) {
-    if (!TOWERS[type].hill || hillOn(x, y, HILL_MARGIN)) return { x: x, y: y };
-    var n = hillNearest(x, y);
-    if (n.cell && n.d < 0.9) return { x: n.cell[0] + 0.5, y: n.cell[1] + 0.5 };
+    if (!TOWERS[type].hill || hillOn(x, y)) return { x: x, y: y };
+    var hs = S.path.terrain.hills, best = null;
+    for (var i = 0; i < hs.length; i++) {
+      var ps = hillParts(hs[i], HILL_RR);
+      for (var k = 0; k < ps.length; k++) {
+        var n = partNearest(ps[k], x, y);
+        if (!best || n.d < best.d) best = n;
+      }
+    }
+    if (best && best.d < 0.9) return { x: best.x, y: best.y };
     return { x: x, y: y };
   }
   function buildProblem(type, x, y) {
     if (x < TOWER_R || y < TOWER_R || x > N - TOWER_R || y > N - TOWER_R) return 'Hier nicht';
     var T = S.path.terrain, i;
     if (TOWERS[type].hill) {
-      if (!hillOn(x, y, HILL_MARGIN)) return 'Nur auf Hügeln';
+      if (!hillOn(x, y)) return 'Nur auf Hügeln';
       if (towerNear(x, y, TOWER_GAP)) return 'Zu nah an einem Turm';
       return null;
     }
@@ -871,6 +905,17 @@
   }
 
   // Antippen eines Turms wählt ihn aus (bzw. ab); sonst wird gebaut, wenn ein Turm gewählt ist
+  // Gegner unter einem Punkt (großzügig, damit man auch kleine trifft)
+  function enemyAt(x, y) {
+    var best = null, bd = Infinity;
+    for (var i = 0; i < S.enemies.length; i++) {
+      var e = S.enemies[i];
+      if (e.dead) continue;
+      var dx = e.x - x, dy = e.y - (e.fly ? 0.26 : 0) - y, d = dx * dx + dy * dy, lim = e.r + 0.2;
+      if (d <= lim * lim && d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
   function tapTower(x, y) {
     var t = towerNear(x, y, 0.48);
     if (!t) return false;
@@ -1751,6 +1796,61 @@
       g.fillText(s.txt, s.x * k, s.y * k);
     }
     g.globalAlpha = 1;
+
+    // Gegner-Info: beim Überfahren mit der Maus oder nach Antippen
+    if (inspect && (inspect.dead || S.enemies.indexOf(inspect) < 0)) inspect = null;
+    var tipE = (peek && state === 'playing' && enemyAt(peek.x, peek.y)) || inspect;
+    if (tipE) drawEnemyTip(g, k, tipE);
+  }
+
+  // Info-Kasten über einem Gegner: Name, genaues Leben, Skills mit Erklärung (in Pixeln)
+  function drawEnemyTip(g, k, e) {
+    var def = ENEMIES[e.type], lift = e.fly ? 0.26 : 0;
+    var fs = Math.max(11, Math.round(k * 0.27)), lh = Math.round(fs * 1.3), pad = Math.round(fs * 0.6);
+    var maxW = Math.min(N * k - 2 * pad, Math.round(k * 5.2));
+    var lines = [];  // { t, font, color }
+    var bold = '700 ' + fs + 'px ' + C.font, norm = '400 ' + fs + 'px ' + C.font;
+    function wrapText(txt, font, color, indent) {
+      g.font = font;
+      var words = txt.split(' '), cur = '';
+      for (var i = 0; i < words.length; i++) {
+        var test = cur ? cur + ' ' + words[i] : words[i];
+        if (cur && g.measureText(test).width > maxW - 2 * pad - (indent || 0)) { lines.push({ t: cur, font: font, color: color, ind: indent || 0 }); cur = words[i]; }
+        else cur = test;
+      }
+      if (cur) lines.push({ t: cur, font: font, color: color, ind: indent || 0 });
+    }
+    lines.push({ t: def.name, font: '800 ' + Math.round(fs * 1.12) + 'px ' + C.font, color: def.color, ind: 0 });
+    lines.push({ t: 'Leben ' + Math.max(0, Math.ceil(e.hp)) + ' / ' + e.max, font: bold, color: '#eef2f8', ind: 0 });
+    if (!def.skills.length) lines.push({ t: 'keine besonderen Fähigkeiten', font: norm, color: '#a9b4c6', ind: 0 });
+    def.skills.forEach(function (sk) {
+      var name = SKILLS[sk].name + (sk === 'split' ? ' (' + def.split + ')' : '');
+      lines.push({ t: name, font: bold, color: '#eef2f8', ind: 0 });
+      wrapText(SKILLS[sk].text, norm, '#a9b4c6', Math.round(fs * 0.6));
+    });
+    if (e.slowT > 0) lines.push({ t: 'verlangsamt', font: bold, color: '#8ceeff', ind: 0 });
+    var w = 0;
+    lines.forEach(function (l) { g.font = l.font; w = Math.max(w, g.measureText(l.t).width + l.ind); });
+    w = Math.ceil(w + 2 * pad);
+    var h = lines.length * lh + 2 * pad - Math.round(lh - fs);
+    var ex = e.x * k, ey = (e.y - lift) * k, gap = (e.r + 0.25) * k;
+    var x = Math.round(Math.min(N * k - w - 4, Math.max(4, ex - w / 2)));
+    var y = Math.round(ey - gap - h);
+    if (y < 4) y = Math.round(Math.min(N * k - h - 4, ey + gap));
+    // Ring um den Gegner
+    g.strokeStyle = def.color; g.lineWidth = Math.max(2, k * 0.05);
+    g.beginPath(); g.arc(ex, ey, (e.r + 0.1) * k, 0, TAU); g.stroke();
+    // Kasten
+    g.fillStyle = 'rgba(10,14,24,0.92)';
+    g.strokeStyle = def.color; g.lineWidth = Math.max(1, k * 0.025);
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x, y, w, h, Math.round(fs * 0.5)); else g.rect(x, y, w, h);
+    g.fill(); g.stroke();
+    g.textAlign = 'left'; g.textBaseline = 'top';
+    for (var i = 0; i < lines.length; i++) {
+      g.font = lines[i].font; g.fillStyle = lines[i].color;
+      g.fillText(lines[i].t, x + pad + lines[i].ind, y + pad + i * lh);
+    }
   }
 
   /* ---------- Oberfläche ---------- */
@@ -2194,6 +2294,9 @@
       var raw = pointAt({ clientX: e.clientX, clientY: e.clientY, pointerType: 'mouse' });
       if (raw.x < 0 || raw.y < 0 || raw.x > N || raw.y > N) return;
       if (tapTower(raw.x, raw.y)) return;
+      var en = enemyAt(raw.x, raw.y);
+      inspect = en && inspect !== en ? en : null;
+      if (en) return;
       if (!S.armed) { S.selected = null; return; }
       placing = e.pointerId;
       hover = pointAt(e);
@@ -2201,6 +2304,7 @@
     });
     wrap.addEventListener('pointermove', function (e) {
       if (placing === e.pointerId || e.pointerType === 'mouse') hover = pointAt(e);
+      if (e.pointerType === 'mouse') peek = pointAt({ clientX: e.clientX, clientY: e.clientY, pointerType: 'mouse' });
     });
     wrap.addEventListener('pointerup', function (e) {
       if (placing !== e.pointerId) return;
@@ -2210,7 +2314,7 @@
       if (e.pointerType !== 'mouse') hover = null;
     });
     wrap.addEventListener('pointercancel', function () { placing = null; hover = null; });
-    wrap.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse' && placing === null) hover = null; });
+    wrap.addEventListener('pointerleave', function (e) { peek = null; if (e.pointerType === 'mouse' && placing === null) hover = null; });
     document.addEventListener('pointerup', function () {
       setTimeout(function () {
         var a = document.activeElement;
