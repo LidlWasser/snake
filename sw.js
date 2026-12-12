@@ -1,6 +1,6 @@
 /* Service Worker: macht die Spiele offline spielbar.
    Nach Änderungen am Spiel VERSION hochzählen, damit Handys die neue Version laden. */
-var VERSION = 'snake-v20';
+var VERSION = 'snake-v21';
 var CORE = [
   './',
   './index.html',

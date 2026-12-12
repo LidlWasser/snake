@@ -616,9 +616,11 @@
     ghost: { name: 'Geist',     text: 'unsichtbar – nur Türme mit Thermalsicht sehen ihn' },
     armor: { name: 'Panzerung', text: 'normale Geschosse prallen ab – nur Explosionen schaden' },
     heal:  { name: 'Heiler',    text: 'heilt Gegner in der Nähe' },
-    split: { name: 'Teilt sich', text: 'zerfällt beim Tod in kleine Brut' }
+    split: { name: 'Teilt sich', text: 'zerfällt beim Tod in kleine Brut' },
+    shield: { name: 'Schild',   text: 'ein Schild schluckt den ersten Schaden – egal welcher Art' },
+    icy:   { name: 'Eisfest',   text: 'lässt sich nicht verlangsamen' }
   };
-  var SKILL_KEYS = ['fly', 'ghost', 'armor', 'heal', 'split'];
+  var SKILL_KEYS = ['fly', 'ghost', 'armor', 'heal', 'split', 'shield', 'icy'];
   var ENEMIES = {
     bug:      { name: 'Krabbler',  hp: 20,  speed: 1.15, gold: 5,   pts: 10,  r: 0.27, color: '#e8556b', leak: 1,  cost: 1,   gap: 0.6,  shape: 'round' },
     runner:   { name: 'Flitzer',   hp: 13,  speed: 2.1,  gold: 5,   pts: 12,  r: 0.23, color: '#ffb84d', leak: 1,  cost: 1,   gap: 0.4,  shape: 'dart' },
@@ -628,7 +630,9 @@
     mite:     { name: 'Brut',      hp: 6,   speed: 1.5,  gold: 1,   pts: 3,   r: 0.15, color: '#d89cf2', leak: 1,  cost: 0,   gap: 0.2,  shape: 'round' },
     healer:   { name: 'Heiler',    hp: 40,  speed: 0.95, gold: 10,  pts: 22,  r: 0.29, color: '#3fd1a0', leak: 1,  cost: 3,   gap: 1.2,  shape: 'round', skills: ['heal'] },
     flyer:    { name: 'Flieger',   hp: 24,  speed: 1.15, gold: 7,   pts: 16,  r: 0.25, color: '#5fb6ff', leak: 1,  cost: 2,   gap: 0.7,  shape: 'wing', skills: ['fly'] },
-    stealth:  { name: 'Schatten',  hp: 30,  speed: 1.35, gold: 8,   pts: 20,  r: 0.26, color: '#8f80c8', leak: 1,  cost: 2.5, gap: 0.7,  shape: 'dart', skills: ['ghost'] },
+    stealth:  { name: 'Geist',     hp: 30,  speed: 1.35, gold: 8,   pts: 20,  r: 0.26, color: '#a99ee0', leak: 1,  cost: 2.5, gap: 0.7,  shape: 'ghost', skills: ['ghost'] },
+    frostling:{ name: 'Frostling', hp: 26,  speed: 1.6,  gold: 7,   pts: 16,  r: 0.25, color: '#bfe9ff', leak: 1,  cost: 2,   gap: 0.6,  shape: 'dart', skills: ['icy'] },
+    guard:    { name: 'Schildträger', hp: 50, speed: 0.9, gold: 12, pts: 26,  r: 0.31, color: '#4fa3ff', leak: 1,  cost: 3.5, gap: 1.2,  shape: 'round', skills: ['shield'], shieldPct: 0.8 },
     golem:    { name: 'Golem',     hp: 110, speed: 0.7,  gold: 18,  pts: 40,  r: 0.37, color: '#9aa0a8', leak: 2,  cost: 6,   gap: 2.0,  shape: 'block', skills: ['armor'] },
     phantom:  { name: 'Phantom',   hp: 34,  speed: 1.3,  gold: 12,  pts: 30,  r: 0.26, color: '#c4b5ff', leak: 2,  cost: 4,   gap: 1.0,  shape: 'wing', skills: ['fly', 'ghost'] },
     boss:     { name: 'Koloss',    hp: 800, speed: 0.62, gold: 150, pts: 400, r: 0.47, color: '#ff3df0', leak: 10, cost: 0,   gap: 4,    shape: 'boss', skills: ['armor'] }
@@ -654,6 +658,8 @@
     healer: SKILLS.heal.text,
     flyer: SKILLS.fly.text,
     stealth: SKILLS.ghost.text,
+    frostling: SKILLS.icy.text,
+    guard: SKILLS.shield.text,
     golem: SKILLS.armor.text,
     phantom: 'fliegt und ist ein Geist'
   };
@@ -669,18 +675,18 @@
     },
     normal: {
       name: 'Normal', lives: 20, gold: 200, hp: 1.15, budget: 1, speed: 1, coins: 1, summon: false,
-      unlock: { bug: 1, runner: 2, swarm: 4, tank: 6, splitter: 7, flyer: 9, healer: 12 },
-      text: 'Dazu Brüter, Flieger und Heiler.'
+      unlock: { bug: 1, runner: 2, swarm: 4, tank: 6, splitter: 7, flyer: 9, frostling: 11, healer: 12, guard: 13 },
+      text: 'Dazu Brüter, Flieger, Frostlinge, Heiler und Schildträger.'
     },
     schwer: {
       name: 'Schwer', lives: 15, gold: 180, hp: 1.17, budget: 1.2, speed: 1.05, coins: 1.5, summon: true,
-      unlock: { bug: 1, runner: 2, swarm: 3, tank: 5, splitter: 6, flyer: 7, stealth: 8, healer: 9, golem: 11 },
-      text: 'Dazu getarnte Schatten und schussfeste Golems, der Koloss ruft Verstärkung. Münzen ×1,5.'
+      unlock: { bug: 1, runner: 2, swarm: 3, tank: 5, splitter: 6, flyer: 7, frostling: 7, stealth: 8, healer: 9, golem: 11, guard: 12 },
+      text: 'Dazu Geister (nur mit Thermalsicht zu sehen) und gepanzerte Golems, der Koloss ruft Verstärkung. Münzen ×1,5.'
     },
     albtraum: {
       name: 'Albtraum', lives: 10, gold: 170, hp: 1.19, budget: 1.4, speed: 1.1, coins: 2, summon: true,
-      unlock: { bug: 1, runner: 1, swarm: 2, tank: 4, splitter: 4, flyer: 5, stealth: 6, healer: 7, golem: 8, phantom: 12 },
-      text: 'Alle Gegner, dazu Phantome (fliegend und getarnt). Wenig Leben. Münzen ×2.'
+      unlock: { bug: 1, runner: 1, swarm: 2, tank: 4, splitter: 4, flyer: 5, frostling: 5, stealth: 6, healer: 7, golem: 8, guard: 8, phantom: 12 },
+      text: 'Alle Gegner, dazu Phantome (fliegende Geister). Wenig Leben. Münzen ×2.'
     }
   };
   var DIFF_KEYS = ['leicht', 'normal', 'schwer', 'albtraum'];
@@ -692,11 +698,11 @@
   /* Wellen-Themen: welche Gegner in welcher Welle bevorzugt vorkommen (Gewichte).
      Gezogen wird nur aus Gegnern, die auf der Stufe schon freigeschaltet sind. */
   var THEMES = [
-    { bug: 3, runner: 2, swarm: 1, tank: 1, splitter: 1, healer: 1, flyer: 1, stealth: 1, golem: 1, phantom: 1 },  // gemischt
-    { runner: 4, bug: 2, flyer: 2, stealth: 2, phantom: 1 },                                                       // Ansturm
-    { tank: 3, golem: 3, healer: 2, bug: 1, splitter: 1 },                                                         // schwer
-    { swarm: 5, bug: 1, splitter: 2, flyer: 2 },                                                                   // Schwarm
-    { splitter: 2, healer: 2, flyer: 2, stealth: 2, golem: 2, phantom: 2, bug: 1 }                                 // Spezial
+    { bug: 3, runner: 2, swarm: 1, tank: 1, splitter: 1, healer: 1, flyer: 1, stealth: 1, golem: 1, phantom: 1, frostling: 1, guard: 1 },  // gemischt
+    { runner: 4, bug: 2, flyer: 2, stealth: 2, phantom: 1, frostling: 2 },                                                       // Ansturm
+    { tank: 3, golem: 3, healer: 2, bug: 1, splitter: 1, guard: 2 },                                                             // schwer
+    { swarm: 5, bug: 1, splitter: 2, flyer: 2 },                                                                                 // Schwarm
+    { splitter: 2, healer: 2, flyer: 2, stealth: 2, golem: 2, phantom: 2, bug: 1, guard: 2, frostling: 1 }                       // Spezial
   ];
 
   /* Zusammensetzung einer Welle: Liste von { t: Typ, at: Sekunden nach Wellenbeginn }.
@@ -1027,7 +1033,8 @@
       d: 0, x: 0, y: 0, a: 0, r: def.r,
       gold: Math.round(def.gold * (1 + 0.04 * (w - 1))), pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
       leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10,
-      fly: def.fly, ghost: def.ghost, armor: def.armor, heal: def.heal, split: def.split || 0,
+      fly: def.fly, ghost: def.ghost, armor: def.armor, heal: def.heal, icy: def.icy, split: def.split || 0,
+      shield: def.shield ? Math.round(hp * def.shieldPct) : 0, shieldMax: def.shield ? Math.round(hp * def.shieldPct) : 0,
       seen: false, healT: 1 + Math.random(), summonT: 6, immT: 0,
       path: S.path
     };
@@ -1047,6 +1054,15 @@
   // src = Turm, der den Schaden verursacht (für Gesamtschaden und Besiegte im Turm-Menü)
   function hit(e, dmg, blast, src) {
     if (e.dead) return;
+    // Schild schluckt zuerst jeden Schaden
+    if (e.shield > 0) {
+      var absorb = Math.min(e.shield, dmg);
+      e.shield -= absorb; dmg -= absorb;
+      if (src) src.dmgDone = (src.dmgDone || 0) + absorb;
+      e.flash = 0.1;
+      if (e.shield <= 0) { e.shield = 0; popText(e.x, e.y - 0.35, 'Schild weg', '#8fc8ff'); puff(e.x, e.y, '#8fc8ff', 8, 1.6); }
+      if (dmg <= 0) return;
+    }
     if (e.armor && !blast) {
       if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'prallt ab', '#c8ccd2'); e.immT = 1.2; }
       return;
@@ -1165,6 +1181,10 @@
     pulse(t.x, t.y, st.range, 0.45, TOWERS.frost.color, true);
   }
   function chill(e, slow, time) {
+    if (e.icy) {
+      if (e.immT <= 0) { popText(e.x, e.y - 0.35, 'eisfest', '#bfe9ff'); e.immT = 1.2; }
+      return;
+    }
     var f = slow * (e.type === 'boss' ? 0.5 : 1);
     if (f >= e.slowF || e.slowT <= 0) { e.slowF = f; e.slowT = time; }
   }
@@ -1473,6 +1493,21 @@
       g.moveTo(r * 1.35, 0); g.quadraticCurveTo(0, -r * 1.15, -r, -r * 0.85); g.lineTo(-r * 0.45, 0);
       g.lineTo(-r, r * 0.85); g.quadraticCurveTo(0, r * 1.15, r * 1.35, 0);
       g.closePath(); g.fill(); g.stroke();
+    } else if (shape === 'ghost') {
+      // Geist: runder Kopf vorn, wehender Schleier mit Zipfeln hinten
+      var wv = now / 140 + e.seed;
+      g.globalAlpha = alpha * (hidden ? 1 : 0.82);
+      g.beginPath();
+      g.moveTo(r * 0.1, -r);
+      g.arc(r * 0.1, 0, r, -Math.PI / 2, Math.PI / 2);
+      g.lineTo(-r * 0.7, r * 0.95);
+      for (k = 0; k < 3; k++) {
+        var yA = r * 0.95 - (k + 0.5) * (1.9 * r / 3), yB = r * 0.95 - (k + 1) * (1.9 * r / 3);
+        var tail = -r * (1.85 + 0.3 * Math.sin(wv + k * 1.7));
+        g.quadraticCurveTo(tail, yA, k === 2 ? -r * 0.7 : -r * 1.05, yB);
+      }
+      g.closePath(); g.fill(); g.stroke();
+      g.globalAlpha = alpha;
     } else if (shape === 'shell') {
       // gepanzerter Rücken aus Platten
       rrect(g, -r, -r * 0.88, r * 2, r * 1.76, r * 0.45); g.fill(); g.stroke();
@@ -1525,6 +1560,12 @@
       g.fillStyle = 'rgba(255,255,255,0.25)';
       rrect(g, -r * 0.6, -r * 0.55, r * 0.5, r * 1.1, r * 0.15); g.fill();
     }
+    if (def.icy) {
+      // Eiskristall auf dem Rücken
+      g.save(); g.translate(-r * 0.25, 0); g.strokeStyle = '#ffffff'; g.lineWidth = 0.03;
+      for (k = 0; k < 3; k++) { g.rotate(Math.PI / 3); g.beginPath(); g.moveTo(-r * 0.32, 0); g.lineTo(r * 0.32, 0); g.stroke(); }
+      g.restore();
+    }
 
     // Augen: immer gleich gebaut, schauen nach vorn (Laufrichtung)
     var er = Math.max(0.045, r * 0.24), ex = r * (shape === 'dart' ? 0.55 : shape === 'boss' ? 0.55 : 0.42), ey = r * 0.36;
@@ -1547,7 +1588,23 @@
     }
     if (hidden) return; // keine Lebensleiste, solange getarnt
 
+    if (e.shield > 0) {
+      // Schild-Blase, wird mit dem Schild dünner
+      var sf = e.shield / e.shieldMax;
+      g.save();
+      g.globalAlpha = 0.18 + 0.2 * sf; g.fillStyle = '#8fc8ff';
+      circ(g, e.x, e.y - lift, r + 0.13); g.fill();
+      g.globalAlpha = 0.5 + 0.4 * sf; g.strokeStyle = '#cfe6ff'; g.lineWidth = 0.035;
+      g.beginPath(); g.arc(e.x, e.y - lift, r + 0.13, -2.4 + now / 600, -2.4 + now / 600 + 4.2); g.stroke();
+      g.restore();
+    }
+
     var top = e.y - lift - r - 0.2;
+    if (e.shieldMax && e.shield < e.shieldMax && e.shield > 0) {
+      var sbw = Math.max(0.5, r * 2.2), sbx = e.x - sbw / 2;
+      g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(sbx - 0.02, top - 0.12, sbw + 0.04, 0.09);
+      g.fillStyle = '#8fc8ff'; g.fillRect(sbx, top - 0.1, sbw * e.shield / e.shieldMax, 0.05);
+    }
     if (e.hp < e.max) {
       var bw = Math.max(0.5, r * 2.2), bx = e.x - bw / 2;
       g.fillStyle = 'rgba(0,0,0,0.6)';
@@ -1985,6 +2042,7 @@
     }
     lines.push({ t: def.name, font: '800 ' + Math.round(fs * 1.12) + 'px ' + C.font, color: def.color, ind: 0 });
     lines.push({ t: 'Leben ' + Math.max(0, Math.ceil(e.hp)) + ' / ' + e.max, font: bold, color: '#eef2f8', ind: 0 });
+    if (e.shieldMax) lines.push({ t: 'Schild ' + Math.ceil(e.shield) + ' / ' + e.shieldMax, font: bold, color: '#8fc8ff', ind: 0 });
     if (!def.skills.length) lines.push({ t: 'keine besonderen Fähigkeiten', font: norm, color: '#a9b4c6', ind: 0 });
     def.skills.forEach(function (sk) {
       var name = SKILLS[sk].name + (sk === 'split' ? ' (' + def.split + ')' : '');
