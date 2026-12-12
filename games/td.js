@@ -505,48 +505,61 @@
        3. Schade ich ihm?    dmgType – 'normal' (Geschosse) oder 'blast' (Explosion/chemisch);
                              gepanzerte Gegner nehmen nur 'blast'-Schaden */
 
+  /* lv: Stufen des Turms (unterschiedlich viele je Turm). Jede Stufe enthält alle Werte; gain sagt,
+     was das Upgrade bringt. Fähigkeiten pro Stufe:
+       thermal  Thermalsicht (sieht Geister)
+       pierce   Durchschuss: trifft zusätzlich den nächsten Gegner hinter dem Ziel
+       burn     Brandfläche nach der Explosion { dps, t, r } – Feuer zählt als chemisch (trifft Gepanzerte)
+       nova     Frostwelle: bremst alle Gegner in Reichweite auf einmal statt einem Ziel
+       blast    Sprenggeschosse: der Schaden zählt als Explosion (trifft Gepanzerte) */
   var TOWERS = {
     arrow: {
       name: 'Pfeilturm', short: 'Pfeil', color: '#3ddbc0', cost: 50, info: 'Schnell und günstig', dmgType: 'normal', air: true,
       lv: [
         { dmg: 7, rate: 0.5, range: 2.3 },
-        { dmg: 12, rate: 0.42, range: 2.5, cost: 55 },
-        { dmg: 20, rate: 0.34, range: 2.7, cost: 105 }
+        { dmg: 11, rate: 0.45, range: 2.6, cost: 55, gain: 'Mehr Schaden und Reichweite' },
+        { dmg: 14, rate: 0.36, range: 2.7, cost: 90, thermal: true, gain: 'Thermalsicht und schneller' },
+        { dmg: 22, rate: 0.34, range: 2.9, cost: 150, thermal: true, pierce: 1, gain: 'Durchschuss: trifft auch den Gegner dahinter, mehr Schaden' }
       ]
     },
     cannon: {
       name: 'Kanone', short: 'Kanone', color: '#ffb84d', cost: 100, info: 'Explosion trifft mehrere Gegner, auch gepanzerte', dmgType: 'blast',
       lv: [
         { dmg: 24, rate: 1.5, range: 2.3, splash: 0.85 },
-        { dmg: 42, rate: 1.4, range: 2.5, splash: 1.0, cost: 90 },
-        { dmg: 72, rate: 1.25, range: 2.7, splash: 1.15, cost: 170 }
+        { dmg: 40, rate: 1.4, range: 2.5, splash: 1.0, cost: 90, gain: 'Mehr Schaden und größere Explosion' },
+        { dmg: 58, rate: 1.3, range: 2.7, splash: 1.1, cost: 140, gain: 'Schneller und mehr Schaden' },
+        { dmg: 80, rate: 1.25, range: 2.8, splash: 1.2, cost: 200, burn: { dps: 12, t: 2.5, r: 0.75 }, gain: 'Brandbombe: hinterlässt kurz eine Feuerfläche' }
       ]
     },
     frost: {
       name: 'Frostturm', short: 'Frost', color: '#8ceeff', cost: 75, info: 'Bremst Gegner aus', dmgType: 'normal',
       lv: [
         { dmg: 3, rate: 0.85, range: 2.1, slow: 0.45, slowT: 1.5 },
-        { dmg: 5, rate: 0.75, range: 2.3, slow: 0.55, slowT: 2.0, cost: 60 },
-        { dmg: 9, rate: 0.65, range: 2.5, slow: 0.65, slowT: 2.5, cost: 115 }
+        { dmg: 5, rate: 0.75, range: 2.3, slow: 0.55, slowT: 2.0, cost: 60, gain: 'Bremst stärker und länger, mehr Reichweite' },
+        { dmg: 7, rate: 1.2, range: 2.4, slow: 0.6, slowT: 2.2, cost: 130, nova: true, gain: 'Frostwelle: bremst alle Gegner in Reichweite auf einmal – auch gepanzerte' }
       ]
     },
     sniper: {
-      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark, sieht Geister (Thermalsicht). Nur auf Hügeln', dmgType: 'normal', hill: true, thermal: true,
+      name: 'Scharfschütze', short: 'Sniper', color: '#ff5d73', cost: 130, info: 'Weit und stark. Nur auf Hügeln', dmgType: 'normal', hill: true, thermal: true,
       lv: [
         { dmg: 55, rate: 2.0, range: 4.2 },
-        { dmg: 100, rate: 1.8, range: 4.7, cost: 120 },
-        { dmg: 185, rate: 1.55, range: 5.2, cost: 210 }
+        { dmg: 95, rate: 1.8, range: 4.7, cost: 120, gain: 'Mehr Schaden und Reichweite' },
+        { dmg: 140, rate: 1.4, range: 5.0, cost: 170, gain: 'Lädt schneller nach, mehr Schaden' },
+        { dmg: 200, rate: 1.4, range: 5.3, cost: 240, blast: true, gain: 'Sprenggeschosse: trifft auch gepanzerte Gegner' }
       ]
     }
   };
   var TOWER_KEYS = ['arrow', 'cannon', 'frost', 'sniper'];
   TOWER_KEYS.forEach(function (k) { if (TOWERS[k].hill) TOWERS[k].air = true; });
-  // was ein Turm kann, als kurzer Text für die Info-Zeile
-  function towerTraits(type) {
-    var d = TOWERS[type], a = [];
+  // was ein Turm auf einer Stufe kann, als kurzer Text für die Info-Zeile
+  function towerTraits(type, lv) {
+    var d = TOWERS[type], st = d.lv[lv || 0], a = [];
     a.push(d.air ? 'Boden + Luft' : 'nur Boden');
-    if (d.dmgType === 'blast') a.push('trifft Gepanzerte');
-    if (d.thermal) a.push('Thermalsicht');
+    if (d.dmgType === 'blast' || st.blast) a.push('trifft Gepanzerte');
+    if (d.thermal || st.thermal) a.push('Thermalsicht');
+    if (st.pierce) a.push('Durchschuss');
+    if (st.burn) a.push('Feuerfläche');
+    if (st.nova) a.push('Frostwelle');
     return a.join(' · ');
   }
   var TARGETS = ['first', 'strong', 'weak'];
@@ -732,7 +745,7 @@
     S = {
       map: mapKey, path: path, diff: diffKey,
       gold: Dd.gold, lives: Dd.lives, wave: 0, score: 0, kills: 0, bossKills: 0,
-      towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [],
+      towers: [], enemies: [], shots: [], beams: [], parts: [], texts: [], pulses: [], fires: [],
       queue: [], clock: 0, running: false, autoWait: 0, introduced: {},
       selected: null, armed: 'arrow', shake: 0, baseFlash: 0, time: 0
     };
@@ -1029,19 +1042,20 @@
   /* ---------- Schritt der Spiellogik ---------- */
 
   // Thermalsicht eines Turms (später auch per Upgrade oder Aufklärer)
-  function hasThermal(t) { return !!TOWERS[t.type].thermal; }
+  function hasThermal(t) { return !!(TOWERS[t.type].thermal || TOWERS[t.type].lv[t.lv].thermal); }
 
   // die drei Fragen: erreichen – sehen – schaden
   function canReach(t, e) { return !e.fly || !!TOWERS[t.type].air; }
   function canSee(t, e) { return !e.ghost || hasThermal(t); }
-  function canHurt(t, e) { return !e.armor || TOWERS[t.type].dmgType === 'blast'; }
+  function canHurt(t, e) { return !e.armor || TOWERS[t.type].dmgType === 'blast' || !!TOWERS[t.type].lv[t.lv].blast; }
   function canTarget(t, e) { return canReach(t, e) && canSee(t, e) && canHurt(t, e); }
 
   function pickTarget(t, st) {
     var best = null, bv = 0, i;
     for (i = 0; i < S.enemies.length; i++) {
       var e = S.enemies[i];
-      if (e.dead || !canTarget(t, e)) continue;
+      // Frostwelle löst auch bei Gepanzerten aus (bremst sie, ohne zu schaden)
+      if (e.dead || !(st.nova ? canReach(t, e) && canSee(t, e) : canTarget(t, e))) continue;
       var dx = e.x - t.x, dy = e.y - t.y, lim = st.range + e.r;
       if (dx * dx + dy * dy > lim * lim) continue;
       // "Erster" = wer am weitesten ist
@@ -1058,7 +1072,9 @@
     var ox = t.x + Math.cos(t.ang) * 0.3, oy = t.y + Math.sin(t.ang) * 0.3;
     snd(t.type === 'arrow' ? 'tdArrow' : t.type === 'cannon' ? 'tdCannon' : t.type === 'frost' ? 'tdFrost' : 'tdSniper');
     if (t.type === 'arrow') {
-      S.shots.push({ k: 'arrow', x: ox, y: oy, target: e, lx: e.x, ly: e.y, dmg: st.dmg, v: 11, color: def.color });
+      S.shots.push({ k: 'arrow', x: ox, y: oy, target: e, lx: e.x, ly: e.y, dmg: st.dmg, v: 11, color: def.color, pierce: st.pierce || 0, tower: t });
+    } else if (t.type === 'frost' && st.nova) {
+      frostNova(t, st);
     } else if (t.type === 'frost') {
       S.shots.push({ k: 'frost', x: ox, y: oy, target: e, lx: e.x, ly: e.y, dmg: st.dmg, v: 8, slow: st.slow, slowT: st.slowT, color: def.color });
     } else if (t.type === 'cannon') {
@@ -1066,11 +1082,42 @@
       var tt = Math.sqrt(dx * dx + dy * dy) / 6;
       var sp = e.speed * (e.slowT > 0 ? 1 - e.slowF : 1);
       var fut = posAt(e.path, Math.min(e.path.total, e.d + sp * tt), {});
-      S.shots.push({ k: 'shell', x: ox, y: oy, tx: fut.x, ty: fut.y, dmg: st.dmg, splash: st.splash, v: 6, color: def.color });
+      S.shots.push({ k: 'shell', x: ox, y: oy, tx: fut.x, ty: fut.y, dmg: st.dmg, splash: st.splash, v: 6, color: def.color, burn: st.burn || null });
     } else {
-      hit(e, st.dmg);
+      hit(e, st.dmg, !!st.blast);
       S.beams.push({ x1: ox, y1: oy, x2: e.x, y2: e.y, life: 0.16, color: def.color });
     }
+  }
+
+  // Frostwelle: alle erreichbaren, sichtbaren Gegner in Reichweite werden gebremst;
+  // Schaden bekommen nur die, denen der Turm schaden kann
+  function frostNova(t, st) {
+    for (var i = 0; i < S.enemies.length; i++) {
+      var e = S.enemies[i];
+      if (e.dead || !canReach(t, e) || !canSee(t, e)) continue;
+      var dx = e.x - t.x, dy = e.y - t.y, lim = st.range + e.r;
+      if (dx * dx + dy * dy > lim * lim) continue;
+      if (canHurt(t, e)) hit(e, st.dmg);
+      if (!e.dead) chill(e, st.slow, st.slowT);
+    }
+    pulse(t.x, t.y, st.range, 0.45, TOWERS.frost.color, true);
+  }
+  function chill(e, slow, time) {
+    var f = slow * (e.type === 'boss' ? 0.5 : 1);
+    if (f >= e.slowF || e.slowT <= 0) { e.slowF = f; e.slowT = time; }
+  }
+  // Durchschuss: nächster Gegner hinter dem getroffenen, den der Turm angreifen darf
+  function pierceNext(s, from) {
+    var best = null, bd = 1.2 * 1.2;
+    for (var i = 0; i < S.enemies.length; i++) {
+      var e = S.enemies[i];
+      if (e.dead || e === from || e.d > from.d || !canTarget(s.tower, e)) continue;
+      var dx = e.x - from.x, dy = e.y - from.y, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (!best) return;
+    S.beams.push({ x1: from.x, y1: from.y, x2: best.x, y2: best.y, life: 0.12, color: s.color });
+    hit(best, s.dmg);
   }
 
   // Explosion am Boden: trifft alles in der Nähe außer Fliegern, zählt als Explosionsschaden
@@ -1083,6 +1130,7 @@
       if (dx * dx + dy * dy <= lim * lim) hit(e, s.dmg, true);
     }
     pulse(s.tx, s.ty, s.splash, 0.35, s.color, true);
+    if (s.burn) S.fires.push({ x: s.tx, y: s.ty, r: s.burn.r, dps: s.burn.dps, life: s.burn.t, max: s.burn.t, seed: Math.random() * 10 });
     snd('tdBoom');
     puff(s.tx, s.ty, s.color, 10, 2.2);
   }
@@ -1183,16 +1231,27 @@
         if (s.k === 'shell') explode(s);
         else if (!gone) {
           hit(s.target, s.dmg);
-          if (s.k === 'frost' && !s.target.dead) {
-            var f = s.slow * (s.target.type === 'boss' ? 0.5 : 1);
-            if (f >= s.target.slowF || s.target.slowT <= 0) { s.target.slowF = f; s.target.slowT = s.slowT; }
-          }
+          if (s.pierce) pierceNext(s, s.target);
+          if (s.k === 'frost' && !s.target.dead) chill(s.target, s.slow, s.slowT);
           puff(tx, ty, s.color, 3, 1.2);
         }
         S.shots.splice(i, 1);
       } else {
         s.x += dx / dist * mv;
         s.y += dy / dist * mv;
+      }
+    }
+
+    // Feuerflächen: Schaden pro Sekunde an allen Bodengegnern darin (chemisch, trifft Gepanzerte)
+    for (i = S.fires.length - 1; i >= 0; i--) {
+      s = S.fires[i];
+      s.life -= dt;
+      if (s.life <= 0) { S.fires.splice(i, 1); continue; }
+      for (var fI = 0; fI < S.enemies.length; fI++) {
+        e = S.enemies[fI];
+        if (e.dead || e.fly) continue;
+        var fx = e.x - s.x, fy = e.y - s.y, fl = s.r + e.r * 0.5;
+        if (fx * fx + fy * fy <= fl * fl) hit(e, s.dps * dt, true);
       }
     }
 
@@ -1240,9 +1299,10 @@
     g.translate(x, y);
     g.fillStyle = '#10182a';
     circ(g, 0, 0, 0.4); g.fill();
-    g.lineWidth = 0.04 + 0.022 * lv;
+    var lvF = lv / Math.max(1, TOWERS[type].lv.length - 1);
+    g.lineWidth = 0.04 + 0.05 * lvF;
     g.strokeStyle = col;
-    g.globalAlpha = 0.5 + 0.2 * lv;
+    g.globalAlpha = 0.5 + 0.5 * lvF;
     circ(g, 0, 0, 0.4); g.stroke();
     g.globalAlpha = 1;
     var rc = (recoil || 0) * 0.07;
@@ -1746,6 +1806,19 @@
     }
     g.globalAlpha = 1;
 
+    // Feuerflächen (unter den Gegnern)
+    for (i = 0; i < S.fires.length; i++) {
+      s = S.fires[i];
+      var fa = Math.min(1, s.life / 0.4) * (0.75 + 0.25 * Math.sin(now / 90 + s.seed));
+      g.globalAlpha = 0.35 * fa; g.fillStyle = '#ff6a1a'; circ(g, s.x, s.y, s.r); g.fill();
+      g.globalAlpha = 0.5 * fa; g.fillStyle = '#ffc14d'; circ(g, s.x, s.y, s.r * 0.55); g.fill();
+      for (var fk = 0; fk < 5; fk++) {
+        var fang = s.seed + fk * 1.26 + now / 700, fr = s.r * (0.3 + 0.5 * ((fk * 0.37 + now / 900) % 1));
+        g.globalAlpha = 0.7 * fa; g.fillStyle = fk % 2 ? '#ffe08a' : '#ff8a3d';
+        circ(g, s.x + Math.cos(fang) * fr, s.y + Math.sin(fang) * fr - 0.05, 0.05); g.fill();
+      }
+    }
+    g.globalAlpha = 1;
     for (i = 0; i < S.enemies.length; i++) drawEnemy(g, S.enemies[i], now);
 
     for (i = 0; i < S.beams.length; i++) {
@@ -1978,8 +2051,8 @@
     if (t) {
       var def = TOWERS[t.type], st = def.lv[t.lv], uc = upgradeCost(t);
       var next = uc ? def.lv[t.lv + 1] : null;
-      setText('ih', D.ih, def.name + ' · Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + ' · ' + towerTraits(t.type));
-      setText('ip', D.ip, statLine(t.type, st, next));
+      setText('ih', D.ih, def.name + ' · Stufe ' + (t.lv + 1) + ' von ' + def.lv.length + ' · ' + towerTraits(t.type, t.lv));
+      setText('ip', D.ip, statLine(t.type, st, next) + (next ? ' Nächste Stufe: ' + next.gain + '.' : ''));
       setText('upTxt', D.up, uc ? 'Verbessern · ' + uc : 'Höchste Stufe');
       var upOff = !uc || S.gold < uc;
       if (cache.upOff !== upOff) { cache.upOff = upOff; D.up.disabled = upOff; }
@@ -1988,7 +2061,7 @@
     } else {
       var a = S.armed ? TOWERS[S.armed] : null;
       setText('hint', D.hint, a
-        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + ' (' + towerTraits(S.armed) + '). ' + statLine(S.armed, a.lv[0], null)
+        ? a.name + ' · ' + a.cost + ' Gold. ' + a.info + ' (' + towerTraits(S.armed, 0) + '). ' + statLine(S.armed, a.lv[0], null)
         : 'Wähle einen Turm, drück aufs Spielfeld, zieh ihn an eine freie Stelle neben dem Weg und lass los. Tippe auf einen Turm, um ihn zu verbessern.');
     }
 
