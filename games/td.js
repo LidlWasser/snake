@@ -1089,10 +1089,34 @@
     S.baseFlash = 0;
   }
 
+  function waveBonus(w) { return 20 + 4 * w; }
+
+  /* Welle früher rufen: sobald alle Gegner der laufenden Welle unterwegs sind, darf die nächste
+     sofort starten. Dafür gibt es den Bonus der laufenden Welle gleich und einen Extra-Bonus,
+     der umso größer ist, je mehr Gegner noch auf dem Feld sind (mehr Risiko = mehr Gold). */
+  function canCallEarly() {
+    return state === 'playing' && S.running && !S.queue.length && S.enemies.length > 0 &&
+      !(S.mode === 'kampagne' && S.wave >= DIFFS[S.diff].rounds);
+  }
+  function earlyBonus() {
+    return Math.max(5, Math.round(waveBonus(S.wave) * 0.5 * Math.min(1, S.enemies.length / Math.max(1, S.waveTotal))));
+  }
+  function callEarly() {
+    if (!canCallEarly()) return;
+    var got = waveBonus(S.wave) + earlyBonus();
+    S.gold += got;
+    S.score += 25 * S.wave;
+    popText(N / 2, N / 2 - 0.4, 'Früh gerufen: +' + got + ' Gold', '#ffb84d');
+    S.wave++;
+    S.queue = makeWave(S.wave, S.diff, S.mode).map(function (q) { return { t: q.t, at: q.at + S.clock }; });
+    S.waveTotal = S.queue.length + S.enemies.length;
+    snd('tdWave');
+  }
+
   function endWave() {
     S.running = false;
     if (S.mode === 'kampagne' && S.wave >= DIFFS[S.diff].rounds) { win(); return; }
-    var bonus = 20 + 4 * S.wave;
+    var bonus = waveBonus(S.wave);
     S.gold += bonus;
     S.score += 25 * S.wave;
     popText(N / 2, N / 2 - 0.4, 'Welle ' + S.wave + ' geschafft', '#3ddbc0');
@@ -1109,7 +1133,7 @@
     var e = {
       type: type, hp: hp, max: hp, speed: def.speed * SPEED_MUL * Dd.speed * (0.95 + Math.random() * 0.1),
       d: 0, x: 0, y: 0, a: 0, r: def.r,
-      gold: Math.round(def.gold * (1 + 0.04 * (w - 1))), pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
+      gold: def.gold, pts: Math.round(def.pts * (1 + 0.05 * (w - 1))),
       leak: def.leak, slowT: 0, slowF: 0, flash: 0, dead: false, seed: Math.random() * 10,
       fly: def.fly, ghost: def.ghost, armor: def.armor, heal: def.heal, icy: def.icy, split: def.split || 0,
       shield: def.shield ? Math.round(hp * def.shieldPct) : 0, shieldMax: def.shield ? Math.round(hp * def.shieldPct) : 0,
@@ -2614,6 +2638,7 @@
     // Wellen-Knopf
     var label, dis = false, nextTxt, left = S.queue.length + S.enemies.length;
     if (state !== 'playing') { label = '▶ Welle ' + (S.wave + 1) + ' starten'; dis = true; }
+    else if (S.running && canCallEarly()) label = '⏩ Welle ' + (S.wave + 1) + ' früher rufen · +' + (waveBonus(S.wave) + earlyBonus());
     else if (S.running) { label = 'Welle ' + S.wave + ' läuft …'; dis = true; }
     else label = '▶ Welle ' + (S.wave + 1) + ' starten';
     if (!S.running && S.mode === 'kampagne' && S.wave + 1 === DIFFS[S.diff].rounds && state === 'playing') label = '▶ Endkampf starten';
@@ -2964,7 +2989,7 @@
       else if (act === 'mode') S.selected.mode = TARGETS[(TARGETS.indexOf(S.selected.mode) + 1) % TARGETS.length];
     });
 
-    D.waveBtn.addEventListener('click', startWave);
+    D.waveBtn.addEventListener('click', function () { if (S && S.running) callEarly(); else startWave(); });
     D.resume = q('tdResume');
     D.resume.addEventListener('click', resume);
     D.ovBtn.addEventListener('click', function () {
